@@ -30,8 +30,8 @@ export type LlmGrade = z.infer<typeof llmGradeSchema>;
 
 export type GradeOutcome =
   | { kind: "graded"; grade: LlmGrade }
-  /** The model's reply did not fit the schema, even after one retry. */
-  | { kind: "ai_error" }
+  /** No usable reply from the model, even after one retry. `detail` is the last failure, for logs. */
+  | { kind: "ai_error"; detail: string }
   | { kind: "too_short" };
 
 export type Status = "accepted" | "revise" | "escalated";

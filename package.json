@@ -12,9 +12,11 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm test",
     "migrate": "node --env-file-if-exists=.env src/db/migrate.ts",
-    "seed": "node --env-file-if-exists=.env src/db/seed.ts"
+    "seed": "node --env-file-if-exists=.env src/db/seed.ts",
+    "eval": "node --env-file-if-exists=.env evals/run.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "postgres": "^4.3.0",
     "zod": "^4.6.7"
   },

@@ -1,0 +1,96 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { createAnthropicLlm } from "../../src/llm/anthropic.ts";
+import { costUsd } from "../../src/llm/llm.ts";
+
+const schema = z.object({ answer: z.string() });
+const request = { purpose: "grade", system: "Системный промпт", prompt: "Вопрос", schema };
+
+function message(content: object[], stopReason = "end_turn") {
+  return {
+    id: "msg_test",
+    type: "message",
+    role: "assistant",
+    model: "claude-haiku-5-5",
+    content,
+    stop_reason: stopReason,
+    stop_sequence: null,
+    usage: { input_tokens: 1200, output_tokens: 300 },
+  };
+}
+
+/** A real SDK client whose HTTP layer returns a canned Messages API reply and keeps the request bodies. */
+function fakeClient(reply: object, bodies: unknown[] = []): Anthropic {
+  const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify(reply), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return new Anthropic({ apiKey: "test-key", fetch, maxRetries: 0 });
+}
+
+function llmReplying(content: object[], stopReason?: string) {
+  return createAnthropicLlm({ model: "claude-haiku-5-5", client: fakeClient(message(content, stopReason)) });
+}
+
+describe("createAnthropicLlm", () => {
+  it("sends the system prompt, the prompt as a user turn, the schema as structured output and the effort", async () => {
+    const bodies: unknown[] = [];
+    const client = fakeClient(message([{ type: "text", text: '{"answer":"да"}' }]), bodies);
+    await createAnthropicLlm({ model: "claude-haiku-5-5", client }).structured(request);
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({
+      model: "claude-haiku-5-5",
+      system: "Системный промпт",
+      messages: [{ role: "user", content: "Вопрос" }],
+      output_config: { effort: "medium", format: { type: "json_schema" } },
+    });
+  });
+
+  it("returns the parsed output and the call's usage", async () => {
+    const result = await llmReplying([{ type: "text", text: '{"answer":"да"}' }]).structured(request);
+
+    expect(result.output).toEqual({ answer: "да" });
+    expect(result.call).toMatchObject({
+      purpose: "grade",
+      model: "claude-haiku-5-5",
+      inputTokens: 1200,
+      outputTokens: 300,
+    });
+    expect(result.call.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("reads the text block that follows a thinking block", async () => {
+    const content = [
+      { type: "thinking", thinking: "", signature: "sig" },
+      { type: "text", text: '{"answer":"после размышления"}' },
+    ];
+    const result = await llmReplying(content).structured(request);
+    expect(result.output).toEqual({ answer: "после размышления" });
+  });
+
+  it("returns null output but keeps the usage when the reply does not fit the schema", async () => {
+    const result = await llmReplying([{ type: "text", text: '{"answer":5}' }]).structured(request);
+    expect(result.output).toBeNull();
+    expect(result.call.outputTokens).toBe(300);
+  });
+
+  it("returns null output when the reply is not JSON", async () => {
+    const result = await llmReplying([{ type: "text", text: "Не могу ответить" }]).structured(request);
+    expect(result.output).toBeNull();
+  });
+
+  it("returns null output when the model refused and sent no text", async () => {
+    const result = await llmReplying([], "refusal").structured(request);
+    expect(result.output).toBeNull();
+    expect(result.call.inputTokens).toBe(1200);
+  });
+});
+
+describe("costUsd", () => {
+  it("prices input and output tokens per million at the model's rate", () => {
+    expect(costUsd({ model: "claude-haiku-5-5", inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBeCloseTo(0.6);
+    expect(costUsd({ model: "claude-haiku-5-5", inputTokens: 2_000, outputTokens: 800 })).toBeCloseTo(0.0006, 10);
+  });
+});

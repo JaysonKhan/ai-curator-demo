@@ -105,7 +105,7 @@ describe("decide", () => {
   });
 
   it("escalates when the model's answer could not be used", () => {
-    const verdict = run({ kind: "ai_error" });
+    const verdict = run({ kind: "ai_error", detail: "reply did not fit the schema" });
     expect(verdict.status).toBe("escalated");
     expect(verdict.reason).toBe("ai_error");
   });
