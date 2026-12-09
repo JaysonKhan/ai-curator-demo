@@ -1,0 +1,16 @@
+# Maxfiy: manbalar, yozishmalar, ichki raqamlar
+_context/
+private/
+
+.env
+.env.*
+!.env.example
+
+node_modules/
+dist/
+coverage/
+*.log
+
+# Owner's working notes (Uzbek): mention internal figures and the hiring process
+PLAN.md
+CLAUDE.md
