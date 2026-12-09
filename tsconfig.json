@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "tests", "evals", "scripts", "*.ts"]
+  "include": ["src", "content", "tests", "evals", "scripts", "*.ts"]
 }

@@ -1,5 +1,5 @@
 # Typecheck, lint and tests on every push to main and every pull request.
-# No secrets needed: tests use a fake LLM client and a throwaway Postgres.
+# No secrets needed: tests use a fake LLM client and a throwaway Postgres service.
 name: Check
 
 on:
@@ -18,6 +18,22 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ai_curator
+          POSTGRES_PASSWORD: ai_curator
+          POSTGRES_DB: ai_curator_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ai_curator"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway container, so the password is not a secret.
+      TEST_DATABASE_URL: postgres://ai_curator:ai_curator@localhost:5432/ai_curator_test
     steps:
       - uses: actions/checkout@v7
 
