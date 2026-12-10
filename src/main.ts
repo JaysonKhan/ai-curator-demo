@@ -1,5 +1,5 @@
 import { serve } from "@hono/node-server";
-import { webhookCallback } from "grammy";
+import { type InlineKeyboard, webhookCallback } from "grammy";
 import { pino } from "pino";
 import { createBot } from "./bot/bot.ts";
 import { loadConfig } from "./config.ts";
@@ -7,6 +7,7 @@ import { createDb } from "./db/client.ts";
 import { GRADER_MODEL } from "./grading/grader.ts";
 import { createAnthropicLlm } from "./llm/anthropic.ts";
 import { withAgentRecording, withRecording } from "./llm/record.ts";
+import { startNudgeTimer } from "./nudges/send.ts";
 import { createWebApp } from "./web/app.ts";
 
 // Local run: long polling. Production (WEBHOOK_URL set): Telegram posts updates to /telegram; the webhook itself is
@@ -34,6 +35,11 @@ const webhook = config.WEBHOOK_SECRET
   ? webhookCallback(bot, "hono", { secretToken: config.WEBHOOK_SECRET, onTimeout: "return" })
   : undefined;
 
+/** A message to a student from outside a handler (the panel, nudges); their private chat id is their Telegram id. */
+async function sendToStudent(tgId: number, text: string, keyboard?: InlineKeyboard): Promise<void> {
+  await bot.api.sendMessage(tgId, text, { parse_mode: "HTML", ...(keyboard ? { reply_markup: keyboard } : {}) });
+}
+
 const web = createWebApp({
   sql,
   logger,
@@ -41,10 +47,10 @@ const web = createWebApp({
   dashboardToken: config.DASHBOARD_TOKEN,
   minutesPerReview: config.MINUTES_PER_REVIEW,
   review: { token: config.REVIEW_TOKEN, file: config.REVIEW_FILE },
-  sendToStudent: async (tgId, text, keyboard) => {
-    await bot.api.sendMessage(tgId, text, { parse_mode: "HTML", ...(keyboard ? { reply_markup: keyboard } : {}) });
-  },
+  sendToStudent,
 });
+// Hourly nudge rounds (PLAN 11, stage 7). One process on one machine, so a nudge is never sent twice.
+const stopNudges = startNudgeTimer({ sql, logger, send: sendToStudent });
 // The address is not logged: the panel's path is its password.
 const server = serve({ fetch: web.fetch, port: config.PORT }, (info) =>
   logger.info({ port: info.port }, "web server started"),
@@ -55,6 +61,7 @@ async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   logger.info({ signal }, "stopping: finishing answers being graded");
+  stopNudges();
   await bot.stop();
   server.close();
   await drain();

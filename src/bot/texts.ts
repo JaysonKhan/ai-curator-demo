@@ -56,6 +56,24 @@ export function lessonCard(lesson: Lesson, progress: Progress): { text: string; 
   return { text, keyboard: backToLessons() };
 }
 
+/** A nudge after three days of silence (src/nudges): one small step and a button straight to the lesson. */
+export function nudgeMessage(input: { lesson: { id: number; position: number; title: string }; started: boolean }): {
+  text: string;
+  keyboard: InlineKeyboard;
+} {
+  const { lesson } = input;
+  const title = `«${escapeHtml(lesson.title)}»`;
+  const text = input.started
+    ? `Вы уже начали урок ${lesson.position} ${title}. Маленький шаг на сегодня: поправьте одно замечание из ` +
+      "последнего отзыва и отправьте ответ ещё раз."
+    : `Урок ${lesson.position} ${title} ждёт вас. Маленький шаг на сегодня: откройте задание и набросайте первые ` +
+      "две фразы ответа, это минут десять.";
+  return {
+    text,
+    keyboard: new InlineKeyboard().text("Открыть урок", `lesson:${lesson.id}`).text("К урокам", "lessons"),
+  };
+}
+
 function criterionLine(c: CriterionResult): string {
   const title = escapeHtml(c.title);
   const note = c.note.trim() === "" ? "" : `: ${escapeHtml(c.note.trim())}`;

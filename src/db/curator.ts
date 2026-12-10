@@ -115,6 +115,17 @@ export interface SubmissionRow {
   ai_seconds: number | null;
 }
 
+export interface StudentRow {
+  id: number;
+  name: string;
+  last_active_at: Date;
+}
+
+/** For the panel's «5 дней тишины» button: the student who just used the bot comes first. */
+export async function listStudents(sql: Sql, limit = 50): Promise<StudentRow[]> {
+  return sql<StudentRow[]>`select id, name, last_active_at from students order by last_active_at desc limit ${limit}`;
+}
+
 export async function recentSubmissions(sql: Sql, limit = 50): Promise<SubmissionRow[]> {
   return sql<SubmissionRow[]>`
     select

@@ -140,6 +140,16 @@ export function layout(title: string, body: unknown) {
             background: var(--bg);
             color: var(--fg);
           }
+          select {
+            font: inherit;
+            padding: 8px;
+            margin: 8px 8px 0 0;
+            max-width: 100%;
+            border-radius: 8px;
+            border: 1px solid var(--line);
+            background: var(--bg);
+            color: var(--fg);
+          }
           button {
             font: inherit;
             padding: 8px 14px;

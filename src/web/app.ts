@@ -6,7 +6,15 @@ import type { Logger } from "pino";
 import type { Sql } from "postgres";
 import { curatorDecisionMessage } from "../bot/texts.ts";
 import { WEBHOOK_PATH } from "../bot/webhook.ts";
-import { type CuratorAction, metrics, openQueue, recentSubmissions, resolveQueueItem } from "../db/curator.ts";
+import {
+  type CuratorAction,
+  listStudents,
+  metrics,
+  openQueue,
+  recentSubmissions,
+  resolveQueueItem,
+} from "../db/curator.ts";
+import { sendNudges, simulateSilence } from "../nudges/send.ts";
 import { panelPage } from "./panel.ts";
 import { reviewPage } from "./review.ts";
 
@@ -63,12 +71,13 @@ export function createWebApp(deps: WebDeps): Hono {
     const done = c.req.query("done");
     const error = c.req.query("error");
     const flash = error ? { kind: "error" as const, key: error } : done ? { kind: "done" as const, key: done } : null;
-    const [m, queue, submissions] = await Promise.all([
+    const [m, queue, submissions, students] = await Promise.all([
       metrics(sql, { minutesPerReview: deps.minutesPerReview }),
       openQueue(sql),
       recentSubmissions(sql),
+      listStudents(sql),
     ]);
-    return c.html(panelPage({ token, metrics: m, queue, submissions, flash }));
+    return c.html(panelPage({ token, metrics: m, queue, submissions, students, flash }));
   });
 
   app.get("/r/:token", async (c) => {
@@ -98,6 +107,22 @@ export function createWebApp(deps: WebDeps): Hono {
       return c.redirect(`${panel}?error=send_failed`, 303);
     }
     return c.redirect(`${panel}?done=${action}`, 303);
+  });
+
+  // Demo step 8 (PLAN 4): the student goes five days back in time and the nudge round runs for them at once, at any
+  // hour, so the reviewer sees the nudge without waiting three days.
+  app.post("/c/:token/silence", async (c) => {
+    const token = c.req.param("token");
+    if (!sameSecret(token, deps.dashboardToken)) return c.notFound();
+    const body = await c.req.parseBody();
+    const studentId = Number(body.studentId);
+    const back = (outcome: string) => c.redirect(`/c/${token}?${outcome}#nudges`, 303);
+
+    if (!Number.isInteger(studentId) || !(await simulateSilence(sql, studentId, 5))) return back("error=no_student");
+    logger.info({ studentId }, "silence simulated");
+    const [result] = await sendNudges({ sql, logger, send: deps.sendToStudent }, new Date(), { studentId });
+    if (!result) return back("error=nudge_none");
+    return back(result.delivered ? "done=nudge_sent" : "error=nudge_failed");
   });
 
   return app;

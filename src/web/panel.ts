@@ -1,6 +1,6 @@
 import { html } from "hono/html";
 import { queueReasonLabel } from "../bot/texts.ts";
-import { allowedActions, type Metrics, type QueueItem, type SubmissionRow } from "../db/curator.ts";
+import { allowedActions, type Metrics, type QueueItem, type StudentRow, type SubmissionRow } from "../db/curator.ts";
 import { formatTime, layout } from "./layout.ts";
 
 // The curator panel (PLAN 9), in Russian like everything a reviewer reads. All values pass through hono's `html`
@@ -22,7 +22,15 @@ const FLASH: Record<string, string> = {
   not_allowed: "Это действие для этого пункта недоступно.",
   gone: "Этот пункт уже закрыт.",
   send_failed: "Решение сохранено, но сообщение студенту не ушло. Напишите ему сами.",
+  nudge_sent: "Напоминание отправлено, студент получил его в боте.",
+  nudge_none:
+    "Активность сдвинута, но напоминание не нужно: у студента нет урока, который ждёт ответа, " +
+    "или по этому уроку уже было 3 напоминания.",
+  nudge_failed: "Напоминание записано, но не доставлено: возможно, студент заблокировал бота.",
+  no_student: "Такого студента нет.",
 };
+
+const NUDGE_FLASH = new Set(["nudge_sent", "nudge_none", "nudge_failed", "no_student"]);
 
 /** The model's feedback reached the student only when the verdict showed it (see verdictMessage). */
 const FEEDBACK_SHOWN = new Set<string | null>([null, "stuck", "sensitive"]);
@@ -158,25 +166,50 @@ function submissionsTable(rows: SubmissionRow[]) {
   </div>`;
 }
 
+function nudgesSection(students: StudentRow[], token: string) {
+  const rule = html`<p class="muted">
+    Студенту, который молчит 3 дня и не прошёл урок, бот пишет один маленький следующий шаг: не чаще раза в 3 дня, не
+    больше 3 раз по одному уроку, с 10:00 до 20:00 по Ташкенту.
+  </p>`;
+  if (students.length === 0) return html`${rule}<p class="muted">Студентов пока нет.</p>`;
+  const options = students.map(
+    (s) => html`<option value="${s.id}">${s.name} (активность: ${formatTime(s.last_active_at)})</option>`,
+  );
+  return html`${rule}
+    <form method="post" action="/c/${token}/silence">
+      <select name="studentId">
+        ${options}
+      </select>
+      <button class="primary">Имитировать 5 дней тишины</button>
+    </form>
+    <p class="muted">Для демо: активность выбранного студента сдвигается на 5 дней назад, и напоминание уходит сразу, в любое время суток.</p>`;
+}
+
 export function panelPage(input: {
   token: string;
   metrics: Metrics;
   queue: QueueItem[];
   submissions: SubmissionRow[];
+  students: StudentRow[];
   flash: { kind: "done" | "error"; key: string } | null;
 }) {
   const { flash } = input;
   const flashText = flash ? FLASH[flash.key] : undefined;
+  // The silence button's outcome shows by the button itself: the redirect lands on #nudges, far below the top.
+  const flashBox = flashText ? html`<div class="flash ${flash?.kind}">${flashText}</div>` : "";
+  const nearNudges = flash !== null && NUDGE_FLASH.has(flash.key);
   return layout(
     "Панель куратора · AI-куратор (демо)",
     html`<h1>Панель куратора</h1>
       <p class="lead">Демо для тестового задания. Все цифры считаются из базы бота, кроме отмеченного допущения.</p>
-      ${flashText ? html`<div class="flash ${flash?.kind}">${flashText}</div>` : ""}
+      ${nearNudges ? "" : flashBox}
       <h2>Показатели</h2>
       ${metricCards(input.metrics)}
       <h2 id="queue">Очередь (${input.queue.length})</h2>
       ${input.queue.length === 0 ? html`<p class="muted">Очередь пуста.</p>` : input.queue.map((q) => queueItem(q, input.token))}
       <h2>Последние ответы</h2>
-      ${submissionsTable(input.submissions)}`,
+      ${submissionsTable(input.submissions)}
+      <h2 id="nudges">Напоминания</h2>
+      ${nearNudges ? flashBox : ""} ${nudgesSection(input.students, input.token)}`,
   );
 }

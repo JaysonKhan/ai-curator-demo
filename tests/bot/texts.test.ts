@@ -10,6 +10,7 @@ import {
   lessonCard,
   lessonsMessage,
   mdToHtml,
+  nudgeMessage,
   REFUSAL,
   SENSITIVE_FALLBACK,
   SERVICE,
@@ -223,5 +224,27 @@ describe("assistantMessage", () => {
   it("never shows a number in a reply to a hard message", () => {
     expect(assistantMessage({ text: "Позвоните 112.", escalation: "sensitive" })).toBe(SENSITIVE_FALLBACK);
     expect(assistantMessage({ text: "Слышу вас.", escalation: "sensitive" })).toBe("Слышу вас.");
+  });
+});
+
+describe("nudgeMessage", () => {
+  const lesson = { id: 7, position: 2, title: "Первое <сообщение>" };
+
+  it("offers one small step for a lesson not started, with a button that opens it", () => {
+    const { text, keyboard } = nudgeMessage({ lesson, started: false });
+    expect(text).toContain("Урок 2 «Первое &lt;сообщение&gt;» ждёт вас.");
+    expect(text).toContain("Маленький шаг на сегодня:");
+    expect(keyboard.inline_keyboard.flat().map((b) => b.text)).toEqual(["Открыть урок", "К урокам"]);
+    expect(keyboard.inline_keyboard.flat().map((b) => ("callback_data" in b ? b.callback_data : ""))).toEqual([
+      "lesson:7",
+      "lessons",
+    ]);
+  });
+
+  it("points a student who has started at the last feedback", () => {
+    const { text } = nudgeMessage({ lesson, started: true });
+    expect(text).toContain("Вы уже начали урок 2");
+    expect(text).toContain("последнего отзыва");
+    expect(text).not.toContain("—");
   });
 });

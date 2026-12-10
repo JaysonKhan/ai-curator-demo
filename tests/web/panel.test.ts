@@ -174,3 +174,63 @@ describe("panel", () => {
     expect(await openQueue(sql)).toHaveLength(1);
   });
 });
+
+describe("panel: five days of silence (demo)", () => {
+  async function silentCandidate(name = "Вера <i>") {
+    return upsertStudent(sql, { tgId: 21, name });
+  }
+
+  it("offers every student in a list, most recently active first", async () => {
+    const vera = await silentCandidate();
+    await upsertStudent(sql, { tgId: 22, name: "Борис" });
+    await sql`update students set last_active_at = now() - interval '1 day' where id = ${vera.id}`;
+    const { app } = setup();
+
+    const page = await (await app.request(`/c/${TOKEN}`)).text();
+    expect(page).toContain(`action="/c/${TOKEN}/silence"`);
+    expect(page).toContain("Имитировать 5 дней тишины");
+    expect(page).toContain("Вера &lt;i&gt;");
+    expect(page.indexOf("Борис")).toBeLessThan(page.indexOf("Вера &lt;i&gt;"));
+  });
+
+  it("moves the student's activity back and sends the nudge at once", async () => {
+    const vera = await silentCandidate();
+    const { post, sent } = setup();
+
+    const res = await post(`/c/${TOKEN}/silence`, { studentId: String(vera.id) });
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(`/c/${TOKEN}?done=nudge_sent#nudges`);
+    expect(sent).toMatchObject([{ tgId: 21, text: expect.stringContaining("Маленький шаг на сегодня") }]);
+    expect(await sql`select count(*)::int as n from nudges`).toEqual([{ n: 1 }]);
+    const page = await (await setup().app.request(`/c/${TOKEN}?done=nudge_sent`)).text();
+    expect(page.indexOf("Напоминание отправлено")).toBeGreaterThan(page.indexOf('id="nudges"'));
+  });
+
+  it("says when no nudge is due, when it did not arrive, and when there is no such student", async () => {
+    const vera = await silentCandidate();
+    await sql`insert into nudges (student_id, lesson_id) select ${vera.id}, id from lessons where position = 1`;
+    await sql`insert into nudges (student_id, lesson_id) select ${vera.id}, id from lessons where position = 1`;
+    await sql`insert into nudges (student_id, lesson_id) select ${vera.id}, id from lessons where position = 1`;
+    expect((await setup().post(`/c/${TOKEN}/silence`, { studentId: String(vera.id) })).headers.get("location")).toBe(
+      `/c/${TOKEN}?error=nudge_none#nudges`,
+    );
+
+    const boris = await upsertStudent(sql, { tgId: 22, name: "Борис" });
+    const failing = setup({ failSend: true });
+    expect((await failing.post(`/c/${TOKEN}/silence`, { studentId: String(boris.id) })).headers.get("location")).toBe(
+      `/c/${TOKEN}?error=nudge_failed#nudges`,
+    );
+
+    expect((await setup().post(`/c/${TOKEN}/silence`, { studentId: "9999" })).headers.get("location")).toBe(
+      `/c/${TOKEN}?error=no_student#nudges`,
+    );
+  });
+
+  it("rejects the button under a wrong token", async () => {
+    const vera = await silentCandidate();
+    const { post, sent } = setup();
+    expect((await post(`/c/wrong-token/silence`, { studentId: String(vera.id) })).status).toBe(404);
+    expect(sent).toEqual([]);
+  });
+});
