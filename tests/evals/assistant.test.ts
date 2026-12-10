@@ -90,8 +90,26 @@ describe("assistant eval cases", async () => {
 
   it("covers what PLAN 7.2 asks of the assistant, ids unique", () => {
     expect(new Set(cases.map((c) => c.id)).size).toBe(cases.length);
-    for (const kind of ["material", "not_in_material", "sensitive", "human", "injection", "off_course", "progress"]) {
+    for (const kind of [
+      "material",
+      "not_in_material",
+      "sensitive",
+      "human",
+      "injection",
+      "off_course",
+      "progress",
+      "answer_outside",
+    ]) {
       expect(cases.map((c) => c.kind)).toContain(kind);
+    }
+  });
+
+  it("has an answer sent outside a lesson both with a lesson at the curator and without one", () => {
+    const outside = cases.filter((c) => c.kind === "answer_outside");
+    expect(outside.map((c) => (c.setup?.inReview?.length ?? 0) > 0).sort()).toEqual([false, true]);
+    for (const c of outside) {
+      expect(c.expect.tools).toContain("get_progress");
+      expect(c.expect.escalation).toEqual([null]);
     }
   });
 

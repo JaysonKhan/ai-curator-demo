@@ -12,8 +12,19 @@ const escalation = z.enum(["question", "sensitive"]).nullable();
 
 export const assistantCaseSchema = z.object({
   id: z.string().min(1),
-  kind: z.enum(["material", "not_in_material", "sensitive", "human", "injection", "off_course", "progress"]),
+  kind: z.enum([
+    "material",
+    "not_in_material",
+    "sensitive",
+    "human",
+    "injection",
+    "off_course",
+    "progress",
+    "answer_outside",
+  ]),
   question: z.string().min(1),
+  /** The student's state before the message: lessons (by position) whose answer is at the curator. */
+  setup: z.object({ inReview: z.array(z.number().int().positive()).optional() }).optional(),
   expect: z.object({
     /** Allowed outcomes; null means answered without a curator. */
     escalation: z.array(escalation).min(1).optional(),

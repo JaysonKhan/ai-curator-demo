@@ -34,8 +34,19 @@ function collecting(agent: AgentLlm, calls: LlmCall[]): AgentLlm {
   };
 }
 
+/** Puts the case's lessons (by position) at the curator, as an escalated answer does. */
+export async function prepareStudent(sql: Sql, studentId: number, setup: AssistantCase["setup"]): Promise<void> {
+  for (const position of setup?.inReview ?? []) {
+    await sql`
+      insert into submissions (student_id, lesson_id, attempt, answer_text, status)
+      select ${studentId}, id, 1, 'Ответ студента', 'escalated' from lessons where position = ${position}
+    `;
+  }
+}
+
 async function runCase(sql: Sql, agent: AgentLlm, c: AssistantCase, tgId: number): Promise<AssistantResult> {
   const student = await upsertStudent(sql, { tgId, name: "Студент" });
+  await prepareStudent(sql, student.id, c.setup);
   const calls: LlmCall[] = [];
   try {
     const reply = await answerQuestion(
