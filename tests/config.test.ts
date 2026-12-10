@@ -6,6 +6,7 @@ const valid = {
   BOT_TOKEN: "123456:secret-token-value",
   ADMIN_TG_ID: "42",
   ANTHROPIC_API_KEY: "sk-test-key-value",
+  DASHBOARD_TOKEN: "dashboard-token-0123456789abcdef",
 };
 
 describe("loadConfig", () => {
@@ -20,6 +21,20 @@ describe("loadConfig", () => {
   it("takes the daily LLM budget from the env", () => {
     expect(loadConfig({ ...valid, DAILY_BUDGET_USD: "0.5" }).DAILY_BUDGET_USD).toBe(0.5);
     expect(() => loadConfig({ ...valid, DAILY_BUDGET_USD: "0" })).toThrow(/DAILY_BUDGET_USD/);
+  });
+
+  it("serves the panel on a port, with five minutes a review unless the env says otherwise", () => {
+    const config = loadConfig(valid);
+    expect(config.PORT).toBe(3000);
+    expect(config.MINUTES_PER_REVIEW).toBe(5);
+    expect(loadConfig({ ...valid, PORT: "8080", MINUTES_PER_REVIEW: "7" })).toMatchObject({
+      PORT: 8080,
+      MINUTES_PER_REVIEW: 7,
+    });
+  });
+
+  it("refuses a panel token short enough to guess", () => {
+    expect(() => loadConfig({ ...valid, DASHBOARD_TOKEN: "short" })).toThrow(/DASHBOARD_TOKEN/);
   });
 
   it("names every missing key in one error", () => {

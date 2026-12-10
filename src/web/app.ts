@@ -1,0 +1,77 @@
+import { timingSafeEqual } from "node:crypto";
+import type { InlineKeyboard } from "grammy";
+import { Hono } from "hono";
+import type { Logger } from "pino";
+import type { Sql } from "postgres";
+import { curatorDecisionMessage } from "../bot/texts.ts";
+import { type CuratorAction, metrics, openQueue, recentSubmissions, resolveQueueItem } from "../db/curator.ts";
+import { panelPage } from "./panel.ts";
+
+export interface WebDeps {
+  sql: Sql;
+  logger: Logger;
+  /** The panel lives at /c/<token>: whoever has the link is the curator (a demo, see README «Ограничения»). */
+  dashboardToken: string;
+  minutesPerReview: number;
+  /** A Telegram message to a student; their private chat id is their Telegram id. Text is Telegram HTML. */
+  sendToStudent: (tgId: number, text: string, keyboard?: InlineKeyboard) => Promise<void>;
+}
+
+const ACTIONS = new Set<CuratorAction>(["accept", "return", "reply"]);
+
+/** Compares in constant time, so the token cannot be guessed a character at a time from response times. */
+function sameSecret(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function createWebApp(deps: WebDeps): Hono {
+  const { sql, logger } = deps;
+  const app = new Hono();
+
+  app.use("*", async (c, next) => {
+    await next();
+    c.res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  });
+
+  app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
+
+  app.get("/c/:token", async (c) => {
+    const token = c.req.param("token");
+    if (!sameSecret(token, deps.dashboardToken)) return c.notFound();
+    const done = c.req.query("done");
+    const error = c.req.query("error");
+    const flash = error ? { kind: "error" as const, key: error } : done ? { kind: "done" as const, key: done } : null;
+    const [m, queue, submissions] = await Promise.all([
+      metrics(sql, { minutesPerReview: deps.minutesPerReview }),
+      openQueue(sql),
+      recentSubmissions(sql),
+    ]);
+    return c.html(panelPage({ token, metrics: m, queue, submissions, flash }));
+  });
+
+  app.post("/c/:token/queue/:id/:action", async (c) => {
+    const token = c.req.param("token");
+    const id = Number(c.req.param("id"));
+    const action = c.req.param("action") as CuratorAction;
+    if (!sameSecret(token, deps.dashboardToken) || !Number.isInteger(id) || !ACTIONS.has(action)) return c.notFound();
+    const body = await c.req.parseBody();
+    const comment = typeof body.comment === "string" ? body.comment : null;
+
+    const panel = `/c/${token}`;
+    const result = await resolveQueueItem(sql, id, action, comment);
+    if (typeof result === "string") return c.redirect(`${panel}?error=${result}`, 303);
+    logger.info({ queueId: id, action }, "curator decided");
+    const { text, keyboard } = curatorDecisionMessage(result);
+    try {
+      await deps.sendToStudent(result.tgId, text, keyboard);
+    } catch (error) {
+      logger.error({ err: error, queueId: id }, "curator decision not delivered");
+      return c.redirect(`${panel}?error=send_failed`, 303);
+    }
+    return c.redirect(`${panel}?done=${action}`, 303);
+  });
+
+  return app;
+}

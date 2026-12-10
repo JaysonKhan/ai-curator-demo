@@ -1,4 +1,5 @@
 import { InlineKeyboard } from "grammy";
+import type { CuratorAction } from "../db/curator.ts";
 import type { Lesson, LessonProgress, Progress } from "../db/queries.ts";
 import type { CriterionResult, Reason, Verdict } from "../grading/verdict.ts";
 import { MAX_ANSWER_CHARS, type Refusal } from "./answer.ts";
@@ -157,6 +158,35 @@ export const SERVICE = {
   unknownCommand: "Такой команды нет. Список уроков: /start",
 };
 
+/** What the student gets when a curator closes their queue item in the panel. */
+export function curatorDecisionMessage(decision: {
+  action: CuratorAction;
+  lesson: { id: number; title: string } | null;
+  comment: string | null;
+}): { text: string; keyboard: InlineKeyboard } {
+  const comment = decision.comment ? `Комментарий куратора: ${escapeHtml(decision.comment)}` : "";
+  const { lesson } = decision;
+  if (decision.action === "accept" && lesson) {
+    const text = paragraphs(`✅ <b>Урок «${escapeHtml(lesson.title)}» зачтён куратором</b>`, comment);
+    return { text, keyboard: backToLessons() };
+  }
+  if (decision.action === "return" && lesson) {
+    const text = paragraphs(
+      `✏️ <b>Ответ по уроку «${escapeHtml(lesson.title)}» возвращён на доработку</b>`,
+      comment,
+      "Откройте урок и отправьте исправленный ответ одним сообщением.",
+    );
+    return {
+      text,
+      keyboard: new InlineKeyboard().text("Открыть урок", `lesson:${lesson.id}`).text("К урокам", "lessons"),
+    };
+  }
+  return {
+    text: paragraphs("<b>Сообщение от куратора</b>", escapeHtml(decision.comment ?? "")),
+    keyboard: backToLessons(),
+  };
+}
+
 /** Why an item is in the curator queue: a verdict's reason, a press of «Позвать куратора», or the assistant's hand-over. */
 export type QueueReason = Reason | "requested" | "question";
 
@@ -171,6 +201,10 @@ const QUEUE_REASON: Record<QueueReason, string> = {
   injection: "попытка повлиять на проверку",
   off_topic: "ответ не по заданию",
 };
+
+export function queueReasonLabel(reason: string): string {
+  return reason in QUEUE_REASON ? QUEUE_REASON[reason as QueueReason] : reason;
+}
 
 /** Plain-text alerts to the owner (ADMIN_TG_ID). */
 export const ADMIN = {

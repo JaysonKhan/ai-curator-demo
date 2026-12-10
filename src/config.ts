@@ -3,6 +3,13 @@ import { z } from "zod";
 /** `.env.example` ships keys with empty values; an empty value means "not set", not "set to empty". */
 const required = z.string().trim().min(1, "required");
 
+/** A secret path segment: long enough that it cannot be guessed. */
+const urlToken = z
+  .string()
+  .trim()
+  .min(24, "at least 24 characters")
+  .regex(/^[\w-]+$/, "letters, digits, - and _ only");
+
 const dbSchema = z.object({
   DATABASE_URL: z.url({
     protocol: /^postgres(ql)?$/,
@@ -19,6 +26,12 @@ const appSchema = dbSchema.extend({
   /** The bot is public: past this spend per day (Tashkent) it stops calling the model and alerts the owner. */
   DAILY_BUDGET_USD: z.coerce.number().positive().default(2),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+  /** HTTP server: the curator panel, later the review page, the webhook and /health. */
+  PORT: z.coerce.number().int().positive().default(3000),
+  /** The panel lives at /c/<DASHBOARD_TOKEN>. */
+  DASHBOARD_TOKEN: urlToken,
+  /** Minutes a curator spends on one answer: an assumption the panel marks as such. */
+  MINUTES_PER_REVIEW: z.coerce.number().positive().default(5),
 });
 
 export type DbConfig = z.infer<typeof dbSchema>;

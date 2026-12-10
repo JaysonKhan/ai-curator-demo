@@ -1,3 +1,4 @@
+import { serve } from "@hono/node-server";
 import { pino } from "pino";
 import { createBot } from "./bot/bot.ts";
 import { loadConfig } from "./config.ts";
@@ -5,6 +6,7 @@ import { createDb } from "./db/client.ts";
 import { GRADER_MODEL } from "./grading/grader.ts";
 import { createAnthropicLlm } from "./llm/anthropic.ts";
 import { withRecording } from "./llm/record.ts";
+import { createWebApp } from "./web/app.ts";
 
 // Local run: long polling. Production switches to a webhook in stage 9.
 const config = loadConfig();
@@ -20,12 +22,27 @@ const { bot, drain } = createBot({
   logger,
 });
 
+const web = createWebApp({
+  sql,
+  logger,
+  dashboardToken: config.DASHBOARD_TOKEN,
+  minutesPerReview: config.MINUTES_PER_REVIEW,
+  sendToStudent: async (tgId, text, keyboard) => {
+    await bot.api.sendMessage(tgId, text, { parse_mode: "HTML", ...(keyboard ? { reply_markup: keyboard } : {}) });
+  },
+});
+// The address is not logged: the panel's path is its password.
+const server = serve({ fetch: web.fetch, port: config.PORT }, (info) =>
+  logger.info({ port: info.port }, "web server started"),
+);
+
 let stopping = false;
 async function shutdown(signal: string): Promise<void> {
   if (stopping) return;
   stopping = true;
   logger.info({ signal }, "stopping: finishing answers being graded");
   await bot.stop();
+  server.close();
   await drain();
   await sql.end();
 }
