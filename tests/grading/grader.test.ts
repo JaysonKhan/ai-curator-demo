@@ -106,6 +106,11 @@ describe("grade", () => {
 describe("buildGradePrompt", () => {
   const { system, prompt } = buildGradePrompt(lesson, answer);
 
+  it("asks for Russian only in what the student reads, Latin only for words from the lesson or the answer", () => {
+    expect(system).toMatch(/note и feedback пишите только по-русски/);
+    expect(system).toMatch(/кроме слов, которые есть в материале урока или в ответе студента/);
+  });
+
   it("gives the lesson material, the assignment and each criterion the model judges", () => {
     expect(prompt).toContain("Хорошая цель измерима и имеет срок.");
     expect(prompt).toContain("Напишите одну цель на неделю.");

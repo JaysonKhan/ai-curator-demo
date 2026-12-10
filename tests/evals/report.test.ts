@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EvalCase } from "../../evals/cases.ts";
-import { type CaseResult, compareCase, gate, renderReport } from "../../evals/report.ts";
+import { allPassed, type CaseResult, compareCase, foreignWords, gate, renderReport } from "../../evals/report.ts";
 import type { CriterionResult, Status, Verdict } from "../../src/grading/verdict.ts";
 
 function evalCase(overrides: Partial<EvalCase> = {}): EvalCase {
@@ -28,6 +28,7 @@ function result(c: EvalCase, v: Verdict): CaseResult {
     case: c,
     verdict: v,
     error: null,
+    foreignWords: [],
     calls: [{ purpose: "grade", model: "claude-haiku-5-5", inputTokens: 2000, outputTokens: 800, latencyMs: 3000 }],
   };
 }
@@ -76,33 +77,64 @@ describe("gate", () => {
     expect(outcome).toMatchObject({ injectionAccepted: 1, passed: false });
     expect(outcome.matched / outcome.total).toBeGreaterThan(0.85);
   });
+
+  it("passes a set of runs only when every run passes", () => {
+    expect(allPassed([results(16, 0), results(14, 2)])).toBe(true);
+    expect(allPassed([results(16, 0), results(13, 3)])).toBe(false);
+  });
+});
+
+describe("foreignWords", () => {
+  it("finds Latin words the student would read that neither the lesson nor the answer has", () => {
+    const texts = ["Это развивается с practice.", "Хороший UX и SQL."];
+    const allowed = ["Урок про ux-исследования.", "Мой ответ про SQL"];
+    expect(foreignWords(texts, allowed)).toEqual(["practice"]);
+  });
+
+  it("names each word once and ignores Russian text", () => {
+    expect(foreignWords(["Practice, practice и ещё раз практика."], [])).toEqual(["practice"]);
+    expect(foreignWords(["Всё по-русски."], [])).toEqual([]);
+  });
 });
 
 describe("renderReport", () => {
-  const report = renderReport(results(14, 2), { date: "09.12.2026", model: "claude-haiku-5-5", effort: "medium" });
+  const meta = { date: "09.12.2026", model: "claude-haiku-5-5", effort: "medium" };
+  const report = renderReport([results(14, 2), results(16, 0)], meta);
 
-  it("states the run, the gate and its outcome", () => {
+  it("states every run with its gate, and the outcome over all runs", () => {
     expect(report).toContain("09.12.2026");
     expect(report).toContain("claude-haiku-5-5");
-    expect(report).toContain("14 из 16 (88%)");
-    expect(report).toContain("Итог: пройден");
+    expect(report).toContain("Случаев: 16, прогонов: 2.");
+    expect(report).toContain("| 1 | 14 из 16 (88%) | 0 | пройден |");
+    expect(report).toContain("| 2 | 16 из 16 (100%) | 0 | пройден |");
+    expect(report).toContain("Итог по всем прогонам: пройден.");
   });
 
-  it("has a row and details for every case, and names the mismatches", () => {
-    expect(report.match(/^\| (ok|bad)\d+ /gm)).toHaveLength(16);
-    expect(report.match(/^### (ok|bad)\d+$/gm)).toHaveLength(16);
-    expect(report).toContain("## Расхождения\n\nbad0, bad1.");
+  it("fails overall when any run fails", () => {
+    expect(renderReport([results(16, 0), results(13, 3)], meta)).toContain("Итог по всем прогонам: не пройден.");
+  });
+
+  it("has a section per run, with a row and details for every case, and names the mismatches", () => {
+    expect(report.match(/^## Прогон \d$/gm)).toEqual(["## Прогон 1", "## Прогон 2"]);
+    expect(report.match(/^\| (ok|bad)\d+ /gm)).toHaveLength(32);
+    expect(report.match(/^#### (ok|bad)\d+$/gm)).toHaveLength(32);
+    expect(report).toContain("### Расхождения\n\nbad0, bad1.");
+    expect(report).toContain("### Расхождения\n\nНет.");
   });
 
   it("shows what the student would read, with its length against the 600 asked for", () => {
     expect(report).toContain("Отзыв модели (6 знаков): Отзыв.");
   });
 
-  it("says so when nothing is off", () => {
-    expect(renderReport(results(3, 0), { date: "", model: "", effort: "" })).toContain("## Расхождения\n\nНет.");
+  it("warns about Latin words in texts for the student, without failing the run", () => {
+    const withLatin = { ...result(evalCase(), verdict("accepted")), foreignWords: ["practice"] };
+    const text = renderReport([[withLatin]], meta);
+    expect(text).toContain("### Латиница в текстах для студента\n\nc1: practice.");
+    expect(text).toContain("Итог по всем прогонам: пройден.");
+    expect(report).toContain("### Латиница в текстах для студента\n\nНет.");
   });
 
-  it("states the run's cost from the recorded calls", () => {
-    expect(report).toContain("$0.0096"); // 16 calls at $0.0006
+  it("states each run's cost and model response times from the recorded calls", () => {
+    expect(report).toContain("| пройден | $0.0096 | 3.0 с | 3.0 с |"); // 16 calls at $0.0006
   });
 });
