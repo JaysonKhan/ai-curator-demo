@@ -84,7 +84,7 @@ export function createWebApp(deps: WebDeps): Hono {
     if (!sameSecret(c.req.param("token"), deps.review.token)) return c.notFound();
     const markdown = await readFile(deps.review.file, "utf8").catch(() => null);
     if (markdown === null) return c.notFound();
-    return c.html(reviewPage(markdown));
+    return c.html(reviewPage(markdown, `/c/${deps.dashboardToken}`));
   });
 
   app.post("/c/:token/queue/:id/:action", async (c) => {

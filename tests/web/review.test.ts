@@ -34,6 +34,14 @@ function app(file = join(dir, "review.md")) {
 }
 
 describe("review page", () => {
+  it("links to the panel without the panel's secret written in the file", async () => {
+    const file = join(dir, "with-panel.md");
+    await writeFile(file, "# Разбор\n\nПанель куратора: [открыть]({{PANEL_URL}}).\n");
+    const page = await (await app(file).request(`/r/${TOKEN}`)).text();
+    expect(page).toContain('<a href="/c/panel-token-0123456789abcdef">открыть</a>');
+    expect(page).not.toContain("{{PANEL_URL}}");
+  });
+
   it("shows the analysis as a page, kept out of search engines", async () => {
     const res = await app().request(`/r/${TOKEN}`);
     expect(res.status).toBe(200);
