@@ -81,6 +81,14 @@ describe("panel", () => {
     expect(await (await app.request("/robots.txt")).text()).toContain("Disallow: /");
   });
 
+  it("says under the title that every number comes from the bot's database, except the marked assumption", async () => {
+    const { app } = setup();
+    const page = await (await app.request(`/c/${TOKEN}`)).text();
+    expect(page).toContain(
+      "Демо для тестового задания. Все цифры считаются из базы бота, кроме отмеченного допущения.",
+    );
+  });
+
   it("shows the queue with the answer escaped, the AI's opinion and the metrics", async () => {
     await queued("stuck");
     const { app } = setup();

@@ -261,7 +261,7 @@ export function panelPage(input: {
           <div class="hero-copy">
             <span class="demo-label">Демо</span>
             <h1>Панель куратора</h1>
-            <p>Данные из Telegram-бота</p>
+            <p>Демо для тестового задания. Все цифры считаются из базы бота, кроме отмеченного допущения.</p>
           </div>
           <div class="queue-overview">
             <p>Ожидают решения</p>
