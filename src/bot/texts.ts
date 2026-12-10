@@ -1,6 +1,6 @@
 import { InlineKeyboard } from "grammy";
 import type { Lesson, LessonProgress, Progress } from "../db/queries.ts";
-import type { CriterionResult, Verdict } from "../grading/verdict.ts";
+import type { CriterionResult, Reason, Verdict } from "../grading/verdict.ts";
 import { MAX_ANSWER_CHARS, type Refusal } from "./answer.ts";
 
 // Everything a student reads, in one place for the owner to review. Messages go out in Telegram's HTML mode, so
@@ -59,7 +59,18 @@ function criterionLine(c: CriterionResult): string {
   return c.required ? `✗ ${title}${note}` : `○ ${title} (по желанию)${note}`;
 }
 
-const SENSITIVE_FALLBACK = "Спасибо, что написали. Я передал ваше сообщение куратору-человеку, он скоро ответит здесь.";
+export const SENSITIVE_FALLBACK =
+  "Спасибо, что написали. Ваше сообщение передано куратору-человеку, он скоро ответит здесь. " +
+  "Если сейчас совсем тяжело, пожалуйста, обратитесь к близким или в экстренные службы.";
+
+/**
+ * The model's words to a student in a hard place, unless they hold a digit: a phone number or a service the model
+ * named may not exist where the student lives (owner, 10.12), so the fixed text goes instead.
+ */
+export function sensitiveReply(feedback: string | null): string {
+  const text = feedback?.trim() ?? "";
+  return text === "" || /\d/.test(text) ? SENSITIVE_FALLBACK : text;
+}
 
 export function verdictMessage(input: { verdict: Verdict; lesson: Lesson; done: number; total: number }): {
   text: string;
@@ -107,8 +118,8 @@ export function verdictMessage(input: { verdict: Verdict; lesson: Lesson; done: 
   }
 
   // Escalated. A student in a hard place gets the model's own words (owner's decision, stage 4), nothing else.
-  if (verdict.reason === "sensitive") return { text: feedback || SENSITIVE_FALLBACK };
-  const handover = "⏳ <b>Передал ответ куратору</b>";
+  if (verdict.reason === "sensitive") return { text: escapeHtml(sensitiveReply(verdict.feedback)) };
+  const handover = "⏳ <b>Ответ передан куратору</b>";
   if (verdict.reason === "stuck") {
     const text = paragraphs(
       handover,
@@ -134,20 +145,43 @@ export const REFUSAL: Record<Refusal, string> = {
 };
 
 export const CURATOR_REPLY: Record<"escalated" | "already" | "nothing", string> = {
-  escalated: "⏳ Передал ваш ответ куратору-человеку. Он ответит здесь.",
+  escalated: "⏳ Ваш ответ передан куратору-человеку. Он ответит здесь.",
   already: "Ваш ответ уже у куратора.",
   nothing: "Куратору передаётся ответ, который вернули на доработку. Сейчас такого ответа нет.",
 };
 
 export const SERVICE = {
-  checking: "Принял ответ, проверяю по критериям.",
+  checking: "Ответ получен, проверяю по критериям.",
   failed: "Не получилось проверить ответ из-за технической ошибки. Отправьте его ещё раз чуть позже.",
   textOnly: "Пока я понимаю только текст. Отправьте ответ текстовым сообщением.",
   unknownCommand: "Такой команды нет. Список уроков: /start",
 };
 
+/** Why an item is in the curator queue: a verdict's reason, a press of «Позвать куратора», or the assistant's hand-over. */
+export type QueueReason = Reason | "requested" | "question";
+
+const QUEUE_REASON: Record<QueueReason, string> = {
+  sensitive: "тяжёлое сообщение",
+  stuck: "третья попытка без зачёта",
+  requested: "студент позвал куратора",
+  ai_error: "модель не ответила",
+  unverified_quote: "цитата модели не найдена в ответе",
+  question: "вопрос, на который бот не ответил",
+  too_short: "короткий ответ",
+  injection: "попытка повлиять на проверку",
+  off_topic: "ответ не по заданию",
+};
+
 /** Plain-text alerts to the owner (ADMIN_TG_ID). */
 export const ADMIN = {
+  /** Every new queue item. Never with the student's text: that stays in the panel. */
+  queued: (item: { reason: QueueReason; name: string; lessonTitle: string | null }) => {
+    const where = item.lessonTitle === null ? "вне урока" : `урок «${item.lessonTitle}»`;
+    if (item.reason === "sensitive") {
+      return `Срочно: тяжёлое сообщение. ${item.name}, ${where}. Ответьте в панели куратора как можно скорее.`;
+    }
+    return `В очереди куратора: ${item.name}, ${where}. Причина: ${QUEUE_REASON[item.reason]}.`;
+  },
   newStudent: (name: string, tgId: number) => `Новый пользователь: ${name} (id ${tgId}).`,
   error: (message: string) => `Ошибка бота: ${message}`,
   budget: (spent: number, budget: number) =>

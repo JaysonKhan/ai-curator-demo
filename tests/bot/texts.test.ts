@@ -9,6 +9,7 @@ import {
   lessonsMessage,
   mdToHtml,
   REFUSAL,
+  SENSITIVE_FALLBACK,
   SERVICE,
   verdictMessage,
 } from "../../src/bot/texts.ts";
@@ -140,6 +141,13 @@ describe("verdictMessage", () => {
     expect(keyboard).toBeUndefined();
   });
 
+  it("replaces the model's words with a fixed text when they name a number (owner, 10.12)", () => {
+    const feedback = "Вам тяжело. Обратитесь на экстренную линию 112.";
+    const { text, keyboard } = message(verdict({ status: "escalated", reason: "sensitive", feedback }));
+    expect(text).toBe(SENSITIVE_FALLBACK);
+    expect(keyboard).toBeUndefined();
+  });
+
   it("on the third failing attempt says a curator takes over, keeping the feedback", () => {
     const { text } = message(verdict({ status: "escalated", reason: "stuck" }));
     expect(text).toContain("третья попытка");
@@ -164,9 +172,39 @@ describe("texts", () => {
       ADMIN.newStudent("Анна", 1),
       ADMIN.error("boom"),
       ADMIN.budget(2.01, 2),
+      ADMIN.queued({ reason: "sensitive", name: "Анна", lessonTitle: null }),
+      ADMIN.queued({ reason: "stuck", name: "Анна", lessonTitle: "Урок" }),
+      SENSITIVE_FALLBACK,
       lessonCard(lesson, "new").text,
       ...(["accepted", "revise", "escalated"] as const).map((status) => message(verdict({ status })).text),
     ];
     for (const text of samples) expect(text).not.toMatch(/[–—]/);
+  });
+
+  it("speak of the bot without gender (owner, 10.12)", () => {
+    const samples = [
+      SERVICE.checking,
+      CURATOR_REPLY.escalated,
+      SENSITIVE_FALLBACK,
+      ...(["stuck", "ai_error"] as const).map((reason) => message(verdict({ status: "escalated", reason })).text),
+    ];
+    for (const text of samples) expect(text).not.toMatch(/(Принял|Передал|передал|услышал)/);
+  });
+});
+
+describe("ADMIN.queued", () => {
+  it("names the reason and the lesson, never what the student wrote", () => {
+    const text = ADMIN.queued({ reason: "stuck", name: "Анна", lessonTitle: "Первое сообщение" });
+    expect(text).toContain("Анна");
+    expect(text).toContain("«Первое сообщение»");
+    expect(text).toContain("третья попытка");
+    expect(ADMIN.queued({ reason: "requested", name: "Анна", lessonTitle: "Урок" })).toContain("позвал куратора");
+  });
+
+  it("marks a hard message as urgent in words of its own", () => {
+    const text = ADMIN.queued({ reason: "sensitive", name: "Анна", lessonTitle: "Урок" });
+    expect(text).toMatch(/^Срочно/);
+    expect(text).toContain("тяжёлое сообщение");
+    expect(ADMIN.queued({ reason: "stuck", name: "Анна", lessonTitle: "Урок" })).not.toContain("Срочно");
   });
 });

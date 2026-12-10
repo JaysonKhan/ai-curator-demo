@@ -177,6 +177,19 @@ describe("bot", () => {
     await t.press(`curator:${id}`);
     expect(t.lastText()).toBe(CURATOR_REPLY.escalated);
     expect(await sql`select reason from curator_queue`).toEqual([{ reason: "requested" }]);
+    expect(t.toAdmin().map((s) => String(s.payload.text))).toContainEqual(expect.stringContaining("позвал куратора"));
+  });
+
+  it("tells the owner at once when a hard message lands in the queue, without its text", async () => {
+    const hard = "Сил нет, хочу исчезнуть";
+    const t = setup([{ criteria: [], feedback: "Спасибо, что написали.", flags: ["sensitive"] }]);
+    await t.press(`lesson:${await lessonId(1)}`);
+    await t.text(hard);
+    await t.app.drain();
+
+    const alerts = t.toAdmin().map((s) => String(s.payload.text));
+    expect(alerts).toContainEqual(expect.stringMatching(/^Срочно: тяжёлое сообщение/));
+    expect(alerts.join("\n")).not.toContain(hard);
   });
 
   it("over the daily budget refuses to grade and alerts the owner once a day", async () => {

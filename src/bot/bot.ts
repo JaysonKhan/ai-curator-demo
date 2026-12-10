@@ -109,6 +109,12 @@ export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => P
     }
     logger.info({ studentId: ctx.student.id, lessonId, result }, "curator requested");
     await ctx.reply(CURATOR_REPLY[result]);
+    if (result === "escalated") {
+      const lesson = await getLesson(sql, lessonId);
+      await notifyAdmin(
+        ADMIN.queued({ reason: "requested", name: ctx.student.name, lessonTitle: lesson?.title ?? null }),
+      );
+    }
   });
 
   bot.on("message:text", async (ctx) => {
@@ -150,6 +156,9 @@ export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => P
         logger.info({ studentId: student.id, lessonId: lesson.id, status, reason, ms }, "answer graded");
         const { text, keyboard } = verdictMessage({ ...graded, lesson });
         await bot.api.sendMessage(chatId, text, { parse_mode: "HTML", reply_markup: keyboard });
+        if (status === "escalated" && reason !== null) {
+          await notifyAdmin(ADMIN.queued({ reason, name: student.name, lessonTitle: lesson.title }));
+        }
       } catch (error) {
         logger.error({ err: error, studentId: student.id }, "grading failed");
         await notifyAdmin(ADMIN.error(errorMessage(error)));

@@ -108,6 +108,9 @@ describe("buildGradePrompt", () => {
 
   it("asks for Russian only in what the student reads, Latin only for words from the lesson or the answer", () => {
     expect(system).toMatch(/note и feedback пишите только по-русски/);
+    // Owner, 10.12: no numbers or services the student may not have, and the bot has no gender.
+    expect(system).toContain("Не называйте телефоны, номера и названия служб");
+    expect(system).toContain("О себе пишите без рода");
     expect(system).toMatch(/кроме слов, которые есть в материале урока или в ответе студента/);
   });
 
