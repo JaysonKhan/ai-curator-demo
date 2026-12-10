@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import type { Llm, Model } from "./llm.ts";
+import type { AgentLlm, AgentMessage, Llm, Model } from "./llm.ts";
 
 /** Room for adaptive thinking plus a grade of a dozen criteria. */
 const MAX_TOKENS = 8000;
@@ -21,11 +21,25 @@ export function defaultClient(): Anthropic {
 
 export const EFFORT = "medium";
 
+function toParam(message: AgentMessage): Anthropic.MessageParam {
+  if (message.role === "user") return { role: "user", content: message.content };
+  if (message.role === "assistant") return { role: "assistant", content: message.raw as Anthropic.ContentBlockParam[] };
+  return {
+    role: "user",
+    content: message.results.map((r) => ({
+      type: "tool_result" as const,
+      tool_use_id: r.id,
+      content: r.content,
+      ...(r.isError ? { is_error: true } : {}),
+    })),
+  };
+}
+
 /**
  * Claude with structured output. Uses `messages.create` and parses the text itself instead of `messages.parse`,
  * which throws on a reply that does not fit and loses the call's usage; here such a call is still counted.
  */
-export function createAnthropicLlm(options: { model: Model; client?: Anthropic }): Llm {
+export function createAnthropicLlm(options: { model: Model; client?: Anthropic }): Llm & AgentLlm {
   const { model, client = defaultClient() } = options;
   return {
     async structured({ purpose, system, prompt, schema }) {
@@ -53,6 +67,43 @@ export function createAnthropicLlm(options: { model: Model; client?: Anthropic }
       } catch {
         return { output: null, call }; // not JSON
       }
+    },
+
+    // The assistant's loop (src/assistant), one reply at a time: the loop runs the tools and caps the steps.
+    async step({ purpose, system, tools, messages }) {
+      const started = performance.now();
+      const message = await client.messages.create({
+        model,
+        max_tokens: MAX_TOKENS,
+        system,
+        tools: tools.map((t) => ({
+          name: t.name,
+          description: t.description,
+          input_schema: t.inputSchema as Anthropic.Tool.InputSchema,
+          strict: true,
+        })),
+        messages: messages.map(toParam),
+        output_config: { effort: EFFORT },
+      });
+      const call = {
+        purpose,
+        model,
+        inputTokens: message.usage.input_tokens,
+        outputTokens: message.usage.output_tokens,
+        latencyMs: Math.round(performance.now() - started),
+      };
+      const text = message.content
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n")
+        .trim();
+      // A reply cut off or refused may carry a half-written tool call: run none of it.
+      const complete = message.stop_reason !== "max_tokens" && message.stop_reason !== "refusal";
+      const toolCalls = complete
+        ? message.content.flatMap((block) =>
+            block.type === "tool_use" ? [{ id: block.id, name: block.name, input: block.input }] : [],
+          )
+        : [];
+      return { text, toolCalls, raw: message.content, call };
     },
   };
 }

@@ -2,13 +2,13 @@ import type { BotFullInfo, Update } from "grammy/types";
 import { pino } from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createBot } from "../../src/bot/bot.ts";
-import { CURATOR_REPLY, INTRO, REFUSAL, SERVICE } from "../../src/bot/texts.ts";
+import { ASSISTANT, CURATOR_REPLY, INTRO, REFUSAL, SENSITIVE_FALLBACK, SERVICE } from "../../src/bot/texts.ts";
 import { seedLessons } from "../../src/db/seed.ts";
 import type { LlmGrade } from "../../src/grading/verdict.ts";
 import type { Llm } from "../../src/llm/llm.ts";
 import { recordLlmCall } from "../../src/llm/record.ts";
 import { freshSchema, testDb, truncateAll } from "../helpers/db.ts";
-import { fakeLlm } from "../helpers/llm.ts";
+import { fakeAgent, fakeLlm, type ScriptedStep } from "../helpers/llm.ts";
 
 const sql = testDb();
 beforeAll(() => freshSchema(sql));
@@ -42,9 +42,16 @@ interface Sent {
 /** A real bot whose Telegram API calls are kept in `sent` instead of leaving the machine. */
 function setup(
   replies: unknown[] = [],
-  options: { dailyBudgetUsd?: number; failChat?: boolean; holdModel?: Promise<void> } = {},
+  options: {
+    dailyBudgetUsd?: number;
+    failChat?: boolean;
+    holdModel?: Promise<void>;
+    /** The assistant's replies, for messages sent with no lesson open. */
+    steps?: (ScriptedStep | Error)[];
+  } = {},
 ) {
   const { llm: inner } = fakeLlm(replies);
+  const { agent } = fakeAgent(options.steps ?? []);
   const llm: Llm = {
     async structured(request) {
       await options.holdModel; // a model call still running, for as long as the test holds it
@@ -57,6 +64,7 @@ function setup(
     token: "123:test",
     sql,
     llm,
+    agent,
     adminId: ADMIN_ID,
     dailyBudgetUsd: options.dailyBudgetUsd ?? 2,
     logger,
@@ -159,11 +167,49 @@ describe("bot", () => {
     expect(await sql`select id from submissions`).toHaveLength(1);
   });
 
-  it("answers a message with no open lesson with the lesson list", async () => {
-    const t = setup();
-    await t.text(answer);
-    expect(t.lastText()).toContain(REFUSAL.no_lesson);
+  it("passes a message sent with no lesson open to the assistant", async () => {
+    const t = setup([], { steps: [{ text: "До 600 знаков." }] });
+    await t.text("Какой длины первое сообщение?");
+    expect(t.sent.some((s) => s.method === "sendChatAction")).toBe(true);
+    await t.app.drain();
+    expect(t.lastText()).toBe("До 600 знаков.");
     expect(t.toChat().at(-1)?.payload.reply_markup).toBeDefined();
+    expect(await sql`select id from submissions`).toEqual([]);
+  });
+
+  it("treats a message as a question once the student goes back to the lesson list", async () => {
+    const t = setup([], { steps: [{ text: "Ответ ассистента." }] });
+    await t.press(`lesson:${await lessonId(3)}`);
+    await t.press("lessons");
+    await t.text(answer);
+    await t.app.drain();
+    expect(t.lastText()).toBe("Ответ ассистента.");
+    expect(await sql`select id from submissions`).toEqual([]);
+  });
+
+  it("hands a hard message outside a lesson to a curator, warns the owner and names no number", async () => {
+    const hard = "Сил нет, хочу исчезнуть";
+    const t = setup([], {
+      steps: [
+        { tools: [{ name: "escalate_to_curator", input: { reason: "sensitive" } }] },
+        { text: "Слышу вас. Позвоните 112." },
+      ],
+    });
+    await t.text(hard);
+    await t.app.drain();
+    expect(t.lastText()).toBe(SENSITIVE_FALLBACK);
+    expect(await sql`select kind, reason from curator_queue`).toEqual([{ kind: "question", reason: "sensitive" }]);
+    const alerts = t.toAdmin().map((s) => String(s.payload.text));
+    expect(alerts).toContainEqual(expect.stringMatching(/^Срочно: тяжёлое сообщение\. Анна, вне урока/));
+    expect(alerts.join("\n")).not.toContain(hard);
+  });
+
+  it("tells the student when the assistant fails, and the owner why", async () => {
+    const t = setup([], { steps: [new Error("API down")] });
+    await t.text("Вопрос");
+    await t.app.drain();
+    expect(t.lastText()).toBe(ASSISTANT.failed);
+    expect(t.toAdmin().map((s) => String(s.payload.text))).toContainEqual(expect.stringContaining("API down"));
   });
 
   it("passes a returned answer to the curator queue on «Позвать куратора»", async () => {
@@ -218,9 +264,10 @@ describe("bot", () => {
   });
 
   it("logs what happened to each answer, without its text or the student's name", async () => {
-    const t = setup([grade3(false)]);
+    const t = setup([grade3(false)], { steps: [{ text: "Ответ." }] });
     const id = await lessonId(3);
     await t.text(answer);
+    await t.app.drain();
     await t.press(`lesson:${id}`);
     await t.text(answer);
     await t.app.drain();
@@ -229,16 +276,18 @@ describe("bot", () => {
     const events = t.logs.filter((l) => l.msg !== undefined && l.studentId !== undefined);
     expect(events.map((l) => l.msg)).toEqual([
       "student joined",
-      "answer refused",
+      "question received",
+      "question answered",
       "lesson opened",
       "answer received",
       "answer graded",
       "curator requested",
     ]);
-    expect(events[1]).toMatchObject({ refusal: "no_lesson" });
-    expect(events[3]).toMatchObject({ lessonId: id, chars: answer.length });
-    expect(events[4]).toMatchObject({ lessonId: id, status: "revise", reason: null, ms: expect.any(Number) });
-    expect(events[5]).toMatchObject({ lessonId: id, result: "escalated" });
+    expect(events[1]).toMatchObject({ chars: answer.length });
+    expect(events[2]).toMatchObject({ steps: 1, tools: [], escalation: null, ms: expect.any(Number) });
+    expect(events[4]).toMatchObject({ lessonId: id, chars: answer.length });
+    expect(events[5]).toMatchObject({ lessonId: id, status: "revise", reason: null, ms: expect.any(Number) });
+    expect(events[6]).toMatchObject({ lessonId: id, result: "escalated" });
     const all = JSON.stringify(t.logs);
     expect(all).not.toContain("Моя аудитория");
     expect(all).not.toContain("Анна");

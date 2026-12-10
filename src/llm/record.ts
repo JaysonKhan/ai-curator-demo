@@ -1,5 +1,5 @@
 import type { Sql } from "postgres";
-import { costUsd, type Llm, type LlmCall } from "./llm.ts";
+import { type AgentLlm, costUsd, type Llm, type LlmCall } from "./llm.ts";
 
 export async function recordLlmCall(sql: Sql, call: LlmCall): Promise<void> {
   await sql`
@@ -14,6 +14,17 @@ export function withRecording(llm: Llm, sql: Sql): Llm {
   return {
     async structured(request) {
       const result = await llm.structured(request);
+      await recordLlmCall(sql, result.call);
+      return result;
+    },
+  };
+}
+
+/** The assistant's model, with every step written to `llm_calls`. */
+export function withAgentRecording(agent: AgentLlm, sql: Sql): AgentLlm {
+  return {
+    async step(request) {
+      const result = await agent.step(request);
       await recordLlmCall(sql, result.call);
       return result;
     },

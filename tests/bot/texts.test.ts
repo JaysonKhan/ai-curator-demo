@@ -2,6 +2,8 @@ import type { InlineKeyboard } from "grammy";
 import { describe, expect, it } from "vitest";
 import {
   ADMIN,
+  ASSISTANT,
+  assistantMessage,
   CURATOR_REPLY,
   escapeHtml,
   INTRO,
@@ -206,5 +208,20 @@ describe("ADMIN.queued", () => {
     expect(text).toMatch(/^Срочно/);
     expect(text).toContain("тяжёлое сообщение");
     expect(ADMIN.queued({ reason: "stuck", name: "Анна", lessonTitle: "Урок" })).not.toContain("Срочно");
+  });
+});
+
+describe("assistantMessage", () => {
+  it("shows the model's answer, with long dashes made plain", () => {
+    expect(assistantMessage({ text: "Цель — это число и срок.", escalation: null })).toBe("Цель - это число и срок.");
+  });
+
+  it("says the question went to a curator when the model gave no answer", () => {
+    expect(assistantMessage({ text: "", escalation: "question" })).toBe(ASSISTANT.handedOver);
+  });
+
+  it("never shows a number in a reply to a hard message", () => {
+    expect(assistantMessage({ text: "Позвоните 112.", escalation: "sensitive" })).toBe(SENSITIVE_FALLBACK);
+    expect(assistantMessage({ text: "Слышу вас.", escalation: "sensitive" })).toBe("Слышу вас.");
   });
 });

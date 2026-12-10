@@ -25,6 +25,7 @@ export function answerRefusal(state: {
   /** Progress on the student's current lesson; null when no lesson is open. */
   lessonProgress: Progress | null;
   length: number;
+  /** Answers and questions together. */
   answersLastHour: number;
   spentTodayUsd: number;
   dailyBudgetUsd: number;
@@ -35,6 +36,23 @@ export function answerRefusal(state: {
   if (state.lessonProgress === "review") return "lesson_in_review";
   if (state.length > MAX_ANSWER_CHARS) return "too_long";
   if (state.answersLastHour >= ANSWERS_PER_HOUR) return "rate_limited";
+  if (state.spentTodayUsd >= state.dailyBudgetUsd) return "budget";
+  return null;
+}
+
+export type QuestionRefusal = Extract<Refusal, "busy" | "too_long" | "rate_limited" | "budget">;
+
+/** Why a free-form message will not go to the assistant, or null when it will. Same limits as for answers. */
+export function questionRefusal(state: {
+  busy: boolean;
+  length: number;
+  messagesLastHour: number;
+  spentTodayUsd: number;
+  dailyBudgetUsd: number;
+}): QuestionRefusal | null {
+  if (state.busy) return "busy";
+  if (state.length > MAX_ANSWER_CHARS) return "too_long";
+  if (state.messagesLastHour >= ANSWERS_PER_HOUR) return "rate_limited";
   if (state.spentTodayUsd >= state.dailyBudgetUsd) return "budget";
   return null;
 }

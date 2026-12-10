@@ -14,7 +14,8 @@
     "migrate": "node --env-file-if-exists=.env src/db/migrate.ts",
     "seed": "node --env-file-if-exists=.env src/db/seed.ts",
     "reset-student": "node --env-file-if-exists=.env src/db/reset-student.ts",
-    "eval": "node --env-file-if-exists=.env evals/run.ts",
+    "eval": "node --env-file-if-exists=.env evals/run.ts && node --env-file-if-exists=.env evals/assistant.ts",
+    "eval:assistant": "node --env-file-if-exists=.env evals/assistant.ts",
     "dev": "node --env-file-if-exists=.env src/main.ts"
   },
   "dependencies": {

@@ -37,6 +37,55 @@ export interface Llm {
   structured<S extends z.ZodType>(request: StructuredRequest<S>): Promise<StructuredResult<z.infer<S>>>;
 }
 
+/** A tool the assistant may call. `inputSchema` is JSON Schema with every property required and no others allowed. */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  input: unknown;
+}
+
+export interface ToolResult {
+  id: string;
+  content: string;
+  isError?: boolean;
+}
+
+/**
+ * One turn of the assistant's conversation. A model reply is kept as the provider returned it (`raw`) and sent back
+ * unchanged: it may hold thinking blocks the provider wants to see again.
+ */
+export type AgentMessage =
+  | { role: "user"; content: string }
+  | { role: "assistant"; raw: unknown }
+  | { role: "tool_results"; results: ToolResult[] };
+
+export interface AgentStepRequest {
+  purpose: string;
+  system: string;
+  tools: ToolSpec[];
+  messages: AgentMessage[];
+}
+
+export interface AgentStep {
+  /** The reply's text; empty when it only calls tools. */
+  text: string;
+  /** Empty when the reply is final. A reply cut off by the token limit or refused calls nothing. */
+  toolCalls: ToolCall[];
+  raw: unknown;
+  call: LlmCall;
+}
+
+/** One model reply with tools, for the assistant's loop (src/assistant). Tests use a fake. */
+export interface AgentLlm {
+  step(request: AgentStepRequest): Promise<AgentStep>;
+}
+
 export function costUsd(call: Pick<LlmCall, "model" | "inputTokens" | "outputTokens">): number {
   const price = PRICES_PER_MTOK[call.model];
   return (call.inputTokens * price.input + call.outputTokens * price.output) / 1_000_000;

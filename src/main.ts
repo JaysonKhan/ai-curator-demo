@@ -5,18 +5,22 @@ import { loadConfig } from "./config.ts";
 import { createDb } from "./db/client.ts";
 import { GRADER_MODEL } from "./grading/grader.ts";
 import { createAnthropicLlm } from "./llm/anthropic.ts";
-import { withRecording } from "./llm/record.ts";
+import { withAgentRecording, withRecording } from "./llm/record.ts";
 import { createWebApp } from "./web/app.ts";
 
 // Local run: long polling. Production switches to a webhook in stage 9.
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL });
 const sql = createDb(config.DATABASE_URL);
-const llm = withRecording(createAnthropicLlm({ model: GRADER_MODEL }), sql);
+// One model for both: the grader and the assistant (PLAN 7.2), every call recorded for the panel and the budget.
+const claude = createAnthropicLlm({ model: GRADER_MODEL });
+const llm = withRecording(claude, sql);
+const agent = withAgentRecording(claude, sql);
 const { bot, drain } = createBot({
   token: config.BOT_TOKEN,
   sql,
   llm,
+  agent,
   adminId: config.ADMIN_TG_ID,
   dailyBudgetUsd: config.DAILY_BUDGET_USD,
   logger,

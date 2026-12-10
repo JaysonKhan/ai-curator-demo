@@ -1,6 +1,7 @@
 import type { InlineKeyboard } from "grammy";
 import { pino } from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { escalateQuestion } from "../../src/assistant/tools.ts";
 import { openQueue } from "../../src/db/curator.ts";
 import { upsertStudent } from "../../src/db/queries.ts";
 import { seedLessons } from "../../src/db/seed.ts";
@@ -136,6 +137,25 @@ describe("panel", () => {
     await post(`/c/${TOKEN}/queue/${id}/reply`, { comment: "Я здесь, напишите, как вы." });
     expect(sent[0]?.text).toContain("Сообщение от куратора");
     expect(sent[0]?.text).toContain("Я здесь, напишите, как вы.");
+  });
+
+  it("shows a question the assistant handed over, and only lets a curator reply to it", async () => {
+    const student = await upsertStudent(sql, { tgId: 11, name: "Анна" });
+    const [msg] = await sql<{ id: number }[]>`
+      insert into messages (student_id, role, text) values (${student.id}, 'user', 'Можно продлить <срок>?') returning id
+    `;
+    await escalateQuestion(sql, { studentId: student.id, messageId: msg?.id ?? 0, reason: "question" });
+    const [item] = await openQueue(sql);
+    const { app, post, sent } = setup();
+
+    const page = await (await app.request(`/c/${TOKEN}`)).text();
+    expect(page).toContain("вопрос вне урока");
+    expect(page).toContain("Можно продлить &lt;срок&gt;?");
+    expect(page).not.toContain(`/queue/${item?.id}/accept`);
+
+    await post(`/c/${TOKEN}/queue/${item?.id}/reply`, { comment: "Да, до пятницы." });
+    expect(sent).toMatchObject([{ tgId: 11, text: expect.stringContaining("Да, до пятницы.") }]);
+    expect(await openQueue(sql)).toEqual([]);
   });
 
   it("says so when the student could not be told, the decision itself kept", async () => {

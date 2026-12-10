@@ -105,3 +105,68 @@ describe("defaultClient", () => {
     expect(client.timeout * (client.maxRetries + 1) * GRADE_ATTEMPTS).toBeLessThanOrEqual(80_000);
   });
 });
+
+describe("createAnthropicLlm().step", () => {
+  const tool = {
+    name: "search_lessons",
+    description: "Поиск",
+    inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+  };
+  const toolUse = { type: "tool_use", id: "toolu_1", name: "search_lessons", input: { query: "отчёт" } };
+
+  it("sends the tools as strict and returns the calls with the reply to echo back", async () => {
+    const bodies: unknown[] = [];
+    const content = [{ type: "thinking", thinking: "", signature: "sig" }, { type: "text", text: "Ищу." }, toolUse];
+    const client = fakeClient(message(content, "tool_use"), bodies);
+    const step = await createAnthropicLlm({ model: "claude-haiku-5-5", client }).step({
+      purpose: "assistant",
+      system: "Система",
+      tools: [tool],
+      messages: [{ role: "user", content: "Вопрос" }],
+    });
+
+    expect(bodies[0]).toMatchObject({
+      system: "Система",
+      tools: [{ name: "search_lessons", description: "Поиск", input_schema: tool.inputSchema, strict: true }],
+      messages: [{ role: "user", content: "Вопрос" }],
+      output_config: { effort: "medium" },
+    });
+    expect(step.text).toBe("Ищу.");
+    expect(step.toolCalls).toEqual([{ id: "toolu_1", name: "search_lessons", input: { query: "отчёт" } }]);
+    expect(step.raw).toEqual(content);
+    expect(step.call).toMatchObject({ purpose: "assistant", inputTokens: 1200, outputTokens: 300 });
+  });
+
+  it("sends the model's earlier reply back unchanged, then the tool results as a user turn", async () => {
+    const bodies: unknown[] = [];
+    const client = fakeClient(message([{ type: "text", text: "Готово." }]), bodies);
+    await createAnthropicLlm({ model: "claude-haiku-5-5", client }).step({
+      purpose: "assistant",
+      system: "Система",
+      tools: [tool],
+      messages: [
+        { role: "user", content: "Вопрос" },
+        { role: "assistant", raw: [toolUse] },
+        { role: "tool_results", results: [{ id: "toolu_1", content: "Нет такого", isError: true }] },
+      ],
+    });
+    expect((bodies[0] as { messages: unknown[] }).messages).toEqual([
+      { role: "user", content: "Вопрос" },
+      { role: "assistant", content: [toolUse] },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Нет такого", is_error: true }],
+      },
+    ]);
+  });
+
+  it("calls no tool from a reply cut off by the token limit", async () => {
+    const step = await llmReplying([toolUse], "max_tokens").step({
+      purpose: "assistant",
+      system: "",
+      tools: [tool],
+      messages: [{ role: "user", content: "Вопрос" }],
+    });
+    expect(step.toolCalls).toEqual([]);
+  });
+});

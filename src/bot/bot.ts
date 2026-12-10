@@ -2,20 +2,36 @@ import { Bot, type Context } from "grammy";
 import type { BotFullInfo } from "grammy/types";
 import type { Logger } from "pino";
 import type { Sql } from "postgres";
+import { answerQuestion } from "../assistant/assistant.ts";
 import { getLesson, listLessonsWithProgress, type Student, setCurrentLesson, upsertStudent } from "../db/queries.ts";
-import { answersInLastHour, requestCurator } from "../db/submissions.ts";
-import type { Llm } from "../llm/llm.ts";
+import { messagesInLastHour, requestCurator } from "../db/submissions.ts";
+import type { AgentLlm, Llm } from "../llm/llm.ts";
 import { spentTodayUsd } from "../llm/record.ts";
-import { answerRefusal, gradeAnswer } from "./answer.ts";
-import { ADMIN, CURATOR_REPLY, INTRO, lessonCard, lessonsMessage, REFUSAL, SERVICE, verdictMessage } from "./texts.ts";
+import { answerRefusal, gradeAnswer, questionRefusal } from "./answer.ts";
+import {
+  ADMIN,
+  ASSISTANT,
+  assistantMessage,
+  backToLessons,
+  CURATOR_REPLY,
+  INTRO,
+  lessonCard,
+  lessonsMessage,
+  REFUSAL,
+  SERVICE,
+  verdictMessage,
+} from "./texts.ts";
 
 type BotContext = Context & { student: Student };
 
 export interface BotDeps {
   token: string;
   sql: Sql;
+  /** The grader's model. */
   llm: Llm;
-  /** Owner's Telegram id: new-student, error and budget alerts. */
+  /** The assistant's model, for messages sent with no lesson open. */
+  agent: AgentLlm;
+  /** Owner's Telegram id: new-student, queue, error and budget alerts. */
   adminId: number;
   dailyBudgetUsd: number;
   logger: Logger;
@@ -27,14 +43,15 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 const tashkentDay = () => new Date().toLocaleDateString("ru-RU", { timeZone: "Asia/Tashkent" });
 
 /**
- * The student-facing bot. Grading runs in the background after a quick acknowledgement, so one slow model call
- * neither blocks other students nor outlasts a webhook's timeout; `drain()` waits for it (tests, shutdown).
+ * The student-facing bot. A message is an answer to the lesson the student has open, or else a question for the
+ * assistant. Both run in the background after a quick acknowledgement, so one slow model call neither blocks other
+ * students nor outlasts a webhook's timeout; `drain()` waits for them (tests, shutdown).
  */
 export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => Promise<void> } {
   const { sql, llm, logger } = deps;
   const bot = new Bot<BotContext>(deps.token, deps.botInfo ? { botInfo: deps.botInfo } : {});
-  /** Students with an answer being graded: a second message waits instead of racing the first. */
-  const grading = new Set<number>();
+  /** Students with an answer or a question in work: a second message waits instead of racing the first. */
+  const busy = new Set<number>();
   const pending = new Set<Promise<void>>();
   let budgetAlertDay = "";
 
@@ -46,7 +63,23 @@ export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => P
     }
   }
 
+  async function alertBudgetOnce(spent: number): Promise<void> {
+    if (budgetAlertDay === tashkentDay()) return;
+    budgetAlertDay = tashkentDay();
+    await notifyAdmin(ADMIN.budget(spent, deps.dailyBudgetUsd));
+  }
+
+  /** Runs model work after the handler returns, one job per student at a time. */
+  function inBackground(studentId: number, job: () => Promise<void>): void {
+    busy.add(studentId);
+    const task = job().finally(() => busy.delete(studentId));
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
+  }
+
+  /** The list is where the student leaves a lesson: from here on a message is a question, not an answer. */
   async function showLessons(ctx: BotContext, before?: string): Promise<void> {
+    await setCurrentLesson(sql, ctx.student.id, null);
     const { text, keyboard } = lessonsMessage(await listLessonsWithProgress(sql, ctx.student.id));
     await ctx.reply(before ? `${before}\n\n${text}` : text, { reply_markup: keyboard });
   }
@@ -94,7 +127,7 @@ export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => P
     const lesson = await getLesson(sql, Number(ctx.match[1]));
     if (!lesson) return showLessons(ctx);
     const progress = await progressOn(ctx.student.id, lesson.id);
-    if (progress === "new" || progress === "in_progress") await setCurrentLesson(sql, ctx.student.id, lesson.id);
+    await setCurrentLesson(sql, ctx.student.id, progress === "new" || progress === "in_progress" ? lesson.id : null);
     logger.info({ studentId: ctx.student.id, lessonId: lesson.id, progress }, "lesson opened");
     const { text, keyboard } = lessonCard(lesson, progress);
     await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
@@ -117,45 +150,76 @@ export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => P
     }
   });
 
-  bot.on("message:text", async (ctx) => {
-    const answer = ctx.message.text;
-    if (answer.startsWith("/")) return void (await ctx.reply(SERVICE.unknownCommand));
-    const receivedAt = new Date();
+  async function askAssistant(ctx: BotContext, chatId: number, question: string, receivedAt: Date): Promise<void> {
     const { student } = ctx;
-
-    const lesson = student.current_lesson_id ? await getLesson(sql, student.current_lesson_id) : undefined;
     const spent = await spentTodayUsd(sql);
-    const refusal = answerRefusal({
-      busy: grading.has(student.id),
-      lessonProgress: lesson ? await progressOn(student.id, lesson.id) : null,
-      length: answer.length,
-      answersLastHour: await answersInLastHour(sql, student.id),
+    const refusal = questionRefusal({
+      busy: busy.has(student.id),
+      length: question.length,
+      messagesLastHour: await messagesInLastHour(sql, student.id),
       spentTodayUsd: spent,
       dailyBudgetUsd: deps.dailyBudgetUsd,
     });
-    if (refusal || !lesson) {
-      if (refusal === "budget" && budgetAlertDay !== tashkentDay()) {
-        budgetAlertDay = tashkentDay();
-        await notifyAdmin(ADMIN.budget(spent, deps.dailyBudgetUsd));
-      }
-      logger.info({ studentId: student.id, refusal: refusal ?? "no_lesson" }, "answer refused");
-      const text = REFUSAL[refusal ?? "no_lesson"];
-      if (refusal === "no_lesson" || refusal === "lesson_done") return showLessons(ctx, text);
-      return void (await ctx.reply(text));
+    if (refusal) {
+      if (refusal === "budget") await alertBudgetOnce(spent);
+      logger.info({ studentId: student.id, refusal }, "question refused");
+      return void (await ctx.reply(REFUSAL[refusal]));
     }
 
-    grading.add(student.id);
-    logger.info({ studentId: student.id, lessonId: lesson.id, chars: answer.length }, "answer received");
-    await ctx.reply(SERVICE.checking);
-    const chatId = ctx.chat.id;
-    const task = (async () => {
+    logger.info({ studentId: student.id, chars: question.length }, "question received");
+    await bot.api.sendChatAction(chatId, "typing");
+    inBackground(student.id, async () => {
       try {
-        const graded = await gradeAnswer({ sql, llm }, { studentId: student.id, lesson, answer, receivedAt });
+        const reply = await answerQuestion({ sql, agent: deps.agent }, { studentId: student.id, question, receivedAt });
+        const { steps, tools, escalation } = reply;
+        const ms = Date.now() - receivedAt.getTime();
+        logger.info({ studentId: student.id, steps, tools, escalation, ms }, "question answered");
+        await bot.api.sendMessage(chatId, assistantMessage(reply), { reply_markup: backToLessons() });
+        if (escalation) await notifyAdmin(ADMIN.queued({ reason: escalation, name: student.name, lessonTitle: null }));
+      } catch (error) {
+        logger.error({ err: error, studentId: student.id }, "assistant failed");
+        await notifyAdmin(ADMIN.error(errorMessage(error)));
+        await bot.api.sendMessage(chatId, ASSISTANT.failed).catch(() => {});
+      }
+    });
+  }
+
+  bot.on("message:text", async (ctx) => {
+    const text = ctx.message.text;
+    if (text.startsWith("/")) return void (await ctx.reply(SERVICE.unknownCommand));
+    const receivedAt = new Date();
+    const { student } = ctx;
+    const chatId = ctx.chat.id;
+
+    const lesson = student.current_lesson_id ? await getLesson(sql, student.current_lesson_id) : undefined;
+    if (!lesson) return askAssistant(ctx, chatId, text, receivedAt);
+
+    const spent = await spentTodayUsd(sql);
+    const refusal = answerRefusal({
+      busy: busy.has(student.id),
+      lessonProgress: await progressOn(student.id, lesson.id),
+      length: text.length,
+      answersLastHour: await messagesInLastHour(sql, student.id),
+      spentTodayUsd: spent,
+      dailyBudgetUsd: deps.dailyBudgetUsd,
+    });
+    if (refusal) {
+      if (refusal === "budget") await alertBudgetOnce(spent);
+      logger.info({ studentId: student.id, refusal }, "answer refused");
+      if (refusal === "no_lesson" || refusal === "lesson_done") return showLessons(ctx, REFUSAL[refusal]);
+      return void (await ctx.reply(REFUSAL[refusal]));
+    }
+
+    logger.info({ studentId: student.id, lessonId: lesson.id, chars: text.length }, "answer received");
+    await ctx.reply(SERVICE.checking);
+    inBackground(student.id, async () => {
+      try {
+        const graded = await gradeAnswer({ sql, llm }, { studentId: student.id, lesson, answer: text, receivedAt });
         const { status, reason } = graded.verdict;
         const ms = Date.now() - receivedAt.getTime();
         logger.info({ studentId: student.id, lessonId: lesson.id, status, reason, ms }, "answer graded");
-        const { text, keyboard } = verdictMessage({ ...graded, lesson });
-        await bot.api.sendMessage(chatId, text, { parse_mode: "HTML", reply_markup: keyboard });
+        const message = verdictMessage({ ...graded, lesson });
+        await bot.api.sendMessage(chatId, message.text, { parse_mode: "HTML", reply_markup: message.keyboard });
         if (status === "escalated" && reason !== null) {
           await notifyAdmin(ADMIN.queued({ reason, name: student.name, lessonTitle: lesson.title }));
         }
@@ -163,12 +227,8 @@ export function createBot(deps: BotDeps): { bot: Bot<BotContext>; drain: () => P
         logger.error({ err: error, studentId: student.id }, "grading failed");
         await notifyAdmin(ADMIN.error(errorMessage(error)));
         await bot.api.sendMessage(chatId, SERVICE.failed).catch(() => {});
-      } finally {
-        grading.delete(student.id);
       }
-    })();
-    pending.add(task);
-    void task.finally(() => pending.delete(task));
+    });
   });
 
   bot.on("message", (ctx) => ctx.reply(SERVICE.textOnly));

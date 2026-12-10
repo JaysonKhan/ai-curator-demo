@@ -1,4 +1,4 @@
-import type { Llm, StructuredRequest } from "../../src/llm/llm.ts";
+import type { AgentLlm, AgentStepRequest, Llm, StructuredRequest } from "../../src/llm/llm.ts";
 
 /**
  * A model that answers with `replies` in order: an Error is thrown, anything else goes through the request's schema,
@@ -23,4 +23,36 @@ export function fakeLlm(replies: unknown[]) {
     },
   };
   return { llm, requests };
+}
+
+export interface ScriptedStep {
+  text?: string;
+  tools?: { name: string; input: unknown }[];
+}
+
+/**
+ * An assistant model that plays `steps` in order: each is the text and tool calls of one reply, an Error is thrown.
+ * Requests are kept as they were at the time of the call (the loop keeps adding to its message list).
+ */
+export function fakeAgent(steps: (ScriptedStep | Error)[]) {
+  const requests: AgentStepRequest[] = [];
+  let ids = 0;
+  const agent: AgentLlm = {
+    async step(request) {
+      requests.push({ ...request, messages: [...request.messages] });
+      const next = steps.shift();
+      if (next instanceof Error) throw next;
+      if (!next) throw new Error("fake agent: no step scripted");
+      const toolCalls = (next.tools ?? []).map((t) => ({ id: `call_${++ids}`, ...t }));
+      const call = {
+        purpose: request.purpose,
+        model: "claude-haiku-5-5" as const,
+        inputTokens: 1500,
+        outputTokens: 300,
+        latencyMs: 1,
+      };
+      return { text: next.text ?? "", toolCalls, raw: [{ scripted: next }], call };
+    },
+  };
+  return { agent, requests };
 }

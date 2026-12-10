@@ -19,20 +19,23 @@ export function mdToHtml(markdown: string): string {
 const paragraphs = (...parts: string[]) => parts.filter((part) => part !== "").join("\n\n");
 
 export const INTRO =
-  "Здравствуйте! Я AI-куратор: проверяю домашние задания по критериям урока и подсказываю, что доработать. " +
-  "Сложные случаи передаю куратору-человеку.\n" +
+  "Здравствуйте! Я AI-куратор: проверяю домашние задания по критериям урока, подсказываю, что доработать, " +
+  "и отвечаю на вопросы по урокам. Сложные случаи передаю куратору-человеку.\n" +
   "Это демо для тестового задания: уроки написаны специально для него.";
 
 const ICON: Record<Progress, string> = { done: "✅", review: "⏳", in_progress: "✏️", new: "▫️" };
 
-const backToLessons = () => new InlineKeyboard().text("К урокам", "lessons");
+export const backToLessons = () => new InlineKeyboard().text("К урокам", "lessons");
 
 export function lessonsMessage(list: LessonProgress[]): { text: string; keyboard: InlineKeyboard } {
   const done = list.filter((l) => l.progress === "done").length;
   const keyboard = InlineKeyboard.from(
     list.map((l) => [InlineKeyboard.text(`${ICON[l.progress]} ${l.position}. ${l.title}`, `lesson:${l.id}`)]),
   );
-  return { text: `Уроки модуля: пройдено ${done} из ${list.length}. Выберите урок.`, keyboard };
+  return {
+    text: `Уроки модуля: пройдено ${done} из ${list.length}. Выберите урок или напишите вопрос о курсе.`,
+    keyboard,
+  };
 }
 
 export function lessonCard(lesson: Lesson, progress: Progress): { text: string; keyboard: InlineKeyboard } {
@@ -157,6 +160,19 @@ export const SERVICE = {
   textOnly: "Пока я понимаю только текст. Отправьте ответ текстовым сообщением.",
   unknownCommand: "Такой команды нет. Список уроков: /start",
 };
+
+export const ASSISTANT = {
+  handedOver: "Вопрос передан куратору-человеку. Он ответит здесь.",
+  failed: "Не получилось ответить из-за технической ошибки. Попробуйте ещё раз чуть позже.",
+};
+
+/** The assistant's answer as the student reads it: plain text, sent without parse mode. */
+export function assistantMessage(reply: { text: string; escalation: "question" | "sensitive" | null }): string {
+  // The prompt forbids long dashes; the model slips now and then, so the student never sees one.
+  const text = reply.text.replace(/\s*—\s*/g, " - ");
+  if (reply.escalation === "sensitive") return sensitiveReply(text);
+  return text === "" ? ASSISTANT.handedOver : text;
+}
 
 /** What the student gets when a curator closes their queue item in the panel. */
 export function curatorDecisionMessage(decision: {

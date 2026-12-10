@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertStudent } from "../../src/db/queries.ts";
 import { seedLessons } from "../../src/db/seed.ts";
-import { answersInLastHour, priorRevisions, requestCurator, saveGradedSubmission } from "../../src/db/submissions.ts";
+import { messagesInLastHour, priorRevisions, requestCurator, saveGradedSubmission } from "../../src/db/submissions.ts";
 import type { Status, Verdict } from "../../src/grading/verdict.ts";
 import { freshSchema, testDb, truncateAll } from "../helpers/db.ts";
 
@@ -161,8 +161,8 @@ describe("requestCurator", () => {
   });
 });
 
-describe("answersInLastHour", () => {
-  it("counts this student's answers from the last hour", async () => {
+describe("messagesInLastHour", () => {
+  it("counts this student's answers and questions from the last hour", async () => {
     const { id: studentId } = await student();
     const { id: otherId } = await student(2);
     await save(studentId, 1, "revise");
@@ -170,6 +170,8 @@ describe("answersInLastHour", () => {
     const { id: old } = await save(studentId, 2, "revise");
     await sql`update submissions set created_at = now() - interval '2 hours' where id = ${old}`;
     await save(otherId, 1, "revise");
-    expect(await answersInLastHour(sql, studentId)).toBe(2);
+    await sql`insert into messages (student_id, role, text) values (${studentId}, 'user', 'Вопрос')`;
+    await sql`insert into messages (student_id, role, text) values (${studentId}, 'assistant', 'Ответ')`;
+    expect(await messagesInLastHour(sql, studentId)).toBe(3);
   });
 });

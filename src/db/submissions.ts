@@ -89,10 +89,13 @@ export async function requestCurator(
   });
 }
 
-export async function answersInLastHour(sql: Sql, studentId: number): Promise<number> {
+/** Answers and questions together: both cost a model call, and the hourly limit (PLAN 10) covers both. */
+export async function messagesInLastHour(sql: Sql, studentId: number): Promise<number> {
   const [row] = await sql<{ n: number }[]>`
-    select count(*) as n from submissions
-    where student_id = ${studentId} and created_at > now() - interval '1 hour'
+    select
+      (select count(*) from submissions where student_id = ${studentId} and created_at > now() - interval '1 hour') +
+      (select count(*) from messages
+        where student_id = ${studentId} and role = 'user' and created_at > now() - interval '1 hour') as n
   `;
   return row?.n ?? 0;
 }
