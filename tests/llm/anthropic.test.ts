@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createAnthropicLlm } from "../../src/llm/anthropic.ts";
+import { GRADE_ATTEMPTS } from "../../src/grading/grader.ts";
+import { createAnthropicLlm, defaultClient } from "../../src/llm/anthropic.ts";
 import { costUsd } from "../../src/llm/llm.ts";
 
 const schema = z.object({ answer: z.string() });
@@ -92,5 +93,15 @@ describe("costUsd", () => {
   it("prices input and output tokens per million at the model's rate", () => {
     expect(costUsd({ model: "claude-haiku-5-5", inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBeCloseTo(0.6);
     expect(costUsd({ model: "claude-haiku-5-5", inputTokens: 2_000, outputTokens: 800 })).toBeCloseTo(0.0006, 10);
+  });
+});
+
+describe("defaultClient", () => {
+  it("gives a waiting student a verdict or a hand-over to a curator within about 80 seconds", () => {
+    const client = defaultClient();
+    expect(client.timeout).toBe(20_000);
+    expect(client.maxRetries).toBe(1);
+    // Worst case: every request times out, the SDK retries once and the grader makes its second attempt.
+    expect(client.timeout * (client.maxRetries + 1) * GRADE_ATTEMPTS).toBeLessThanOrEqual(80_000);
   });
 });

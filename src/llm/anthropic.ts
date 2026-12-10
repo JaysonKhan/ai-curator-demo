@@ -5,8 +5,19 @@ import type { Llm, Model } from "./llm.ts";
 /** Room for adaptive thinking plus a grade of a dozen criteria. */
 const MAX_TOKENS = 8000;
 
-/** A student is waiting in Telegram: fail fast and let the caller retry or escalate. */
-const TIMEOUT_MS = 60_000;
+/**
+ * A student is waiting in Telegram (owner's decision, 10.12): with one SDK retry and the grader's second attempt,
+ * a verdict or a hand-over to a curator comes within about 80 s, plus any wait the API asks for in retry-after.
+ * The slowest eval reply was 7.4 s.
+ */
+const TIMEOUT_MS = 20_000;
+
+/** One retry with backoff, for rate limits and overloads; the grader adds one attempt of its own. */
+const MAX_RETRIES = 1;
+
+export function defaultClient(): Anthropic {
+  return new Anthropic({ timeout: TIMEOUT_MS, maxRetries: MAX_RETRIES });
+}
 
 export const EFFORT = "medium";
 
@@ -15,7 +26,7 @@ export const EFFORT = "medium";
  * which throws on a reply that does not fit and loses the call's usage; here such a call is still counted.
  */
 export function createAnthropicLlm(options: { model: Model; client?: Anthropic }): Llm {
-  const { model, client = new Anthropic({ timeout: TIMEOUT_MS }) } = options;
+  const { model, client = defaultClient() } = options;
   return {
     async structured({ purpose, system, prompt, schema }) {
       const started = performance.now();
