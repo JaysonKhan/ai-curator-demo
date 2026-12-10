@@ -3,13 +3,14 @@ import type { Verdict } from "../grading/verdict.ts";
 
 /**
  * The AI's `revise` verdicts on this lesson since it last went to a curator (escalated, or decided by one): the
- * `stuck` rule counts these, so a curator's return gives the student fresh attempts.
+ * `stuck` rule counts these, so a curator's return gives the student fresh attempts. Only returns on the criteria
+ * count (reason null), as in `decide()`.
  */
 export async function priorRevisions(sql: Sql, studentId: number, lessonId: number): Promise<number> {
   const [row] = await sql<{ n: number }[]>`
     select count(*) as n
     from submissions
-    where student_id = ${studentId} and lesson_id = ${lessonId} and status = 'revise'
+    where student_id = ${studentId} and lesson_id = ${lessonId} and status = 'revise' and ai_result->>'reason' is null
       and attempt > (
         select coalesce(max(attempt), 0) from submissions
         where student_id = ${studentId} and lesson_id = ${lessonId}

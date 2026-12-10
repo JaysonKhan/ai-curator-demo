@@ -118,9 +118,10 @@ describe("verdictMessage", () => {
     expect(callbacks(keyboard)).toEqual(["curator:7", "lessons"]);
   });
 
-  it("asks for a fuller answer when it was too short", () => {
-    const { text } = message(verdict({ reason: "too_short", criteria: [], feedback: null }));
+  it("asks for a fuller answer when it was too short, and leaves a way to a person", () => {
+    const { text, keyboard } = message(verdict({ reason: "too_short", criteria: [], feedback: null }));
     expect(text).toContain("слишком короткий");
+    expect(callbacks(keyboard)).toEqual(["curator:7", "lessons"]);
   });
 
   it.each(["injection", "off_topic"] as const)("on %s answers neutrally and never shows the model's text", (reason) => {

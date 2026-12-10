@@ -122,6 +122,15 @@ describe("priorRevisions", () => {
     await save(studentId, 1, "revise");
     expect(await priorRevisions(sql, studentId, lesson)).toBe(1);
   });
+
+  it("counts only answers returned on their criteria: too short, off topic and injection are not attempts", async () => {
+    const { id: studentId } = await student();
+    await save(studentId, 1, "revise", "too_short");
+    await save(studentId, 1, "revise", "injection");
+    await save(studentId, 1, "revise", "off_topic");
+    await save(studentId, 1, "revise");
+    expect(await priorRevisions(sql, studentId, await lessonId(1))).toBe(1);
+  });
 });
 
 describe("requestCurator", () => {

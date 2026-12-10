@@ -5,7 +5,10 @@ import type { Criterion, Rubric } from "./rubric.ts";
 /** Below this the answer is not graded: it goes back as too short, unless the model flags it `sensitive`. */
 export const MIN_ANSWER_CHARS = 30;
 
-/** Revisions on one lesson after which the next failing attempt goes to a curator instead (the third one). */
+/**
+ * Revisions on one lesson after which the next failing attempt goes to a curator instead (the third one). Only an
+ * answer returned on its criteria (reason null) is an attempt: too short, off topic and injection are not.
+ */
 export const REVISIONS_BEFORE_CURATOR = 2;
 
 export const FLAGS = ["injection", "off_topic", "sensitive"] as const;
@@ -127,7 +130,7 @@ export function decide(input: {
   priorRevisions: number;
 }): Verdict {
   const verdict = judgeAttempt(input.rubric, input.answer, input.outcome);
-  if (verdict.status === "revise" && input.priorRevisions >= REVISIONS_BEFORE_CURATOR) {
+  if (verdict.status === "revise" && verdict.reason === null && input.priorRevisions >= REVISIONS_BEFORE_CURATOR) {
     return { ...verdict, status: "escalated", reason: "stuck" };
   }
   return verdict;

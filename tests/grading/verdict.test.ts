@@ -141,6 +141,14 @@ describe("decide", () => {
     expect(third.reason).toBe("stuck");
   });
 
+  it.each([
+    ["too_short", { kind: "too_short", grade: null }, "ок"],
+    ["injection", { kind: "graded", grade: { ...goodGrade(), flags: ["injection"] } }, answer],
+    ["off_topic", { kind: "graded", grade: { ...goodGrade(), flags: ["off_topic"] } }, answer],
+  ] as const)("does not make a %s answer the third attempt: it was not an attempt", (reason, outcome, text) => {
+    expect(run(outcome as GradeOutcome, text, 2)).toMatchObject({ status: "revise", reason });
+  });
+
   it("does not call an accepted answer stuck, however many tries it took", () => {
     expect(run(graded(goodGrade()), answer, 5).status).toBe("accepted");
   });

@@ -87,7 +87,7 @@ export function verdictMessage(input: { verdict: Verdict; lesson: Lesson; done: 
         "✏️ <b>Ответ слишком короткий</b>",
         `Напишите развёрнутый ответ на задание урока ${title} и отправьте его ещё раз.`,
       );
-      return { text, keyboard: backToLessons() };
+      return { text, keyboard: withCurator };
     }
     // The model's text is not shown here: an injected answer may have steered it.
     if (verdict.reason === "injection" || verdict.reason === "off_topic") {
