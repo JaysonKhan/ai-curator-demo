@@ -1,10 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { InlineKeyboard } from "grammy";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { Logger } from "pino";
 import type { Sql } from "postgres";
 import { curatorDecisionMessage } from "../bot/texts.ts";
+import { WEBHOOK_PATH } from "../bot/webhook.ts";
 import { type CuratorAction, metrics, openQueue, recentSubmissions, resolveQueueItem } from "../db/curator.ts";
 import { panelPage } from "./panel.ts";
 import { reviewPage } from "./review.ts";
@@ -17,6 +18,8 @@ export interface WebDeps {
   minutesPerReview: number;
   /** The written analysis at /r/<token>, rendered from a Markdown file read on each request. */
   review: { token: string; file: string };
+  /** grammY's webhook handler in production (POST /telegram); absent on long polling. */
+  webhook?: (c: Context) => Promise<Response>;
   /** A Telegram message to a student; their private chat id is their Telegram id. Text is Telegram HTML. */
   sendToStudent: (tgId: number, text: string, keyboard?: InlineKeyboard) => Promise<void>;
 }
@@ -40,6 +43,19 @@ export function createWebApp(deps: WebDeps): Hono {
   });
 
   app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
+
+  // Fly's health check: the machine is healthy when it can reach its database.
+  app.get("/health", async (c) => {
+    try {
+      await sql`select 1`;
+      return c.json({ ok: true });
+    } catch (error) {
+      logger.warn({ err: error }, "health check: database unreachable");
+      return c.json({ ok: false }, 503);
+    }
+  });
+
+  app.post(WEBHOOK_PATH, (c) => (deps.webhook ? deps.webhook(c) : c.notFound()));
 
   app.get("/c/:token", async (c) => {
     const token = c.req.param("token");

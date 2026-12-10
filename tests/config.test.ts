@@ -39,6 +39,19 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, REVIEW_TOKEN: "short" })).toThrow(/REVIEW_TOKEN/);
   });
 
+  it("runs on long polling unless a webhook address is given, and then needs its secret", () => {
+    expect(loadConfig(valid).WEBHOOK_URL).toBeUndefined();
+    const webhook = {
+      ...valid,
+      WEBHOOK_URL: "https://curator.example.dev",
+      WEBHOOK_SECRET: "webhook-secret-0123456789abcdef",
+    };
+    expect(loadConfig(webhook)).toMatchObject({ WEBHOOK_URL: "https://curator.example.dev" });
+    expect(() => loadConfig({ ...webhook, WEBHOOK_SECRET: "" })).toThrow(/WEBHOOK_SECRET/);
+    expect(() => loadConfig({ ...webhook, WEBHOOK_SECRET: "short" })).toThrow(/WEBHOOK_SECRET/);
+    expect(() => loadConfig({ ...webhook, WEBHOOK_URL: "http://curator.example.dev" })).toThrow(/WEBHOOK_URL/);
+  });
+
   it("reads the analysis draft from private/ unless told otherwise", () => {
     expect(loadConfig(valid).REVIEW_FILE).toBe("private/review.md");
     expect(loadConfig({ ...valid, REVIEW_FILE: "/app/review.md" }).REVIEW_FILE).toBe("/app/review.md");

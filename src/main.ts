@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import { webhookCallback } from "grammy";
 import { pino } from "pino";
 import { createBot } from "./bot/bot.ts";
 import { loadConfig } from "./config.ts";
@@ -8,7 +9,8 @@ import { createAnthropicLlm } from "./llm/anthropic.ts";
 import { withAgentRecording, withRecording } from "./llm/record.ts";
 import { createWebApp } from "./web/app.ts";
 
-// Local run: long polling. Production switches to a webhook in stage 9.
+// Local run: long polling. Production (WEBHOOK_URL set): Telegram posts updates to /telegram; the webhook itself is
+// registered once by `npm run set-webhook`, never here, so a local run cannot take production's updates.
 const config = loadConfig();
 const logger = pino({ level: config.LOG_LEVEL });
 const sql = createDb(config.DATABASE_URL);
@@ -26,9 +28,16 @@ const { bot, drain } = createBot({
   logger,
 });
 
+// The bot answers in the background, so a handler is quick; past grammY's 10 s it answers Telegram anyway ("return")
+// rather than failing, which would make Telegram send the same update again.
+const webhook = config.WEBHOOK_SECRET
+  ? webhookCallback(bot, "hono", { secretToken: config.WEBHOOK_SECRET, onTimeout: "return" })
+  : undefined;
+
 const web = createWebApp({
   sql,
   logger,
+  ...(config.WEBHOOK_URL && webhook ? { webhook } : {}),
   dashboardToken: config.DASHBOARD_TOKEN,
   minutesPerReview: config.MINUTES_PER_REVIEW,
   review: { token: config.REVIEW_TOKEN, file: config.REVIEW_FILE },
@@ -54,6 +63,11 @@ async function shutdown(signal: string): Promise<void> {
 process.once("SIGINT", () => void shutdown("SIGINT"));
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
-await bot.start({
-  onStart: (info) => logger.info({ username: info.username, model: GRADER_MODEL }, "bot started (long polling)"),
-});
+if (config.WEBHOOK_URL) {
+  await bot.init();
+  logger.info({ username: bot.botInfo.username, model: GRADER_MODEL }, "bot started (webhook)");
+} else {
+  await bot.start({
+    onStart: (info) => logger.info({ username: info.username, model: GRADER_MODEL }, "bot started (long polling)"),
+  });
+}

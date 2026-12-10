@@ -1,0 +1,19 @@
+# Secrets and the owner's notes never enter the image.
+.env
+.env.*
+_context/
+PLAN.md
+CLAUDE.md
+# Of private/, only the analysis page's source (served at /r/<REVIEW_TOKEN>).
+private/*
+!private/review.md
+# Not needed at run time.
+.git/
+.github/
+node_modules/
+tests/
+evals/
+scripts/
+coverage/
+*.log
+.ruff_cache/
