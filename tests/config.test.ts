@@ -7,6 +7,7 @@ const valid = {
   ADMIN_TG_ID: "42",
   ANTHROPIC_API_KEY: "sk-test-key-value",
   DASHBOARD_TOKEN: "dashboard-token-0123456789abcdef",
+  REVIEW_TOKEN: "review-token-0123456789abcdef",
 };
 
 describe("loadConfig", () => {
@@ -35,6 +36,12 @@ describe("loadConfig", () => {
 
   it("refuses a panel token short enough to guess", () => {
     expect(() => loadConfig({ ...valid, DASHBOARD_TOKEN: "short" })).toThrow(/DASHBOARD_TOKEN/);
+    expect(() => loadConfig({ ...valid, REVIEW_TOKEN: "short" })).toThrow(/REVIEW_TOKEN/);
+  });
+
+  it("reads the analysis draft from private/ unless told otherwise", () => {
+    expect(loadConfig(valid).REVIEW_FILE).toBe("private/review.md");
+    expect(loadConfig({ ...valid, REVIEW_FILE: "/app/review.md" }).REVIEW_FILE).toBe("/app/review.md");
   });
 
   it("names every missing key in one error", () => {

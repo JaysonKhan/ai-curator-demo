@@ -194,6 +194,8 @@ export function layout(title: string, body: unknown) {
           }
           article.review table {
             font-size: 15px;
+            display: block;
+            overflow-x: auto;
           }
           article.review blockquote {
             margin: 0;

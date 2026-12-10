@@ -31,6 +31,7 @@ const web = createWebApp({
   logger,
   dashboardToken: config.DASHBOARD_TOKEN,
   minutesPerReview: config.MINUTES_PER_REVIEW,
+  review: { token: config.REVIEW_TOKEN, file: config.REVIEW_FILE },
   sendToStudent: async (tgId, text, keyboard) => {
     await bot.api.sendMessage(tgId, text, { parse_mode: "HTML", ...(keyboard ? { reply_markup: keyboard } : {}) });
   },

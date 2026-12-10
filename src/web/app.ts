@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { InlineKeyboard } from "grammy";
 import { Hono } from "hono";
 import type { Logger } from "pino";
@@ -6,6 +7,7 @@ import type { Sql } from "postgres";
 import { curatorDecisionMessage } from "../bot/texts.ts";
 import { type CuratorAction, metrics, openQueue, recentSubmissions, resolveQueueItem } from "../db/curator.ts";
 import { panelPage } from "./panel.ts";
+import { reviewPage } from "./review.ts";
 
 export interface WebDeps {
   sql: Sql;
@@ -13,6 +15,8 @@ export interface WebDeps {
   /** The panel lives at /c/<token>: whoever has the link is the curator (a demo, see README «Ограничения»). */
   dashboardToken: string;
   minutesPerReview: number;
+  /** The written analysis at /r/<token>, rendered from a Markdown file read on each request. */
+  review: { token: string; file: string };
   /** A Telegram message to a student; their private chat id is their Telegram id. Text is Telegram HTML. */
   sendToStudent: (tgId: number, text: string, keyboard?: InlineKeyboard) => Promise<void>;
 }
@@ -49,6 +53,13 @@ export function createWebApp(deps: WebDeps): Hono {
       recentSubmissions(sql),
     ]);
     return c.html(panelPage({ token, metrics: m, queue, submissions, flash }));
+  });
+
+  app.get("/r/:token", async (c) => {
+    if (!sameSecret(c.req.param("token"), deps.review.token)) return c.notFound();
+    const markdown = await readFile(deps.review.file, "utf8").catch(() => null);
+    if (markdown === null) return c.notFound();
+    return c.html(reviewPage(markdown));
   });
 
   app.post("/c/:token/queue/:id/:action", async (c) => {

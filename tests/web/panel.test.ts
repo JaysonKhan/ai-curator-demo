@@ -27,6 +27,7 @@ function setup(options: { failSend?: boolean } = {}) {
     logger: pino({ level: "silent" }),
     dashboardToken: TOKEN,
     minutesPerReview: 5,
+    review: { token: "review-token-0123456789abcdef", file: "missing.md" },
     sendToStudent: async (tgId, text, keyboard) => {
       if (options.failSend) throw new Error("Telegram is down");
       sent.push({ tgId, text, ...(keyboard ? { keyboard } : {}) });

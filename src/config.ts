@@ -26,12 +26,16 @@ const appSchema = dbSchema.extend({
   /** The bot is public: past this spend per day (Tashkent) it stops calling the model and alerts the owner. */
   DAILY_BUDGET_USD: z.coerce.number().positive().default(2),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  /** HTTP server: the curator panel, later the review page, the webhook and /health. */
+  /** HTTP server: the curator panel, the review page, later the webhook and /health. */
   PORT: z.coerce.number().int().positive().default(3000),
   /** The panel lives at /c/<DASHBOARD_TOKEN>. */
   DASHBOARD_TOKEN: urlToken,
   /** Minutes a curator spends on one answer: an assumption the panel marks as such. */
   MINUTES_PER_REVIEW: z.coerce.number().positive().default(5),
+  /** The written analysis lives at /r/<REVIEW_TOKEN>. */
+  REVIEW_TOKEN: urlToken,
+  /** Its Markdown source: private/, never committed (CLAUDE.md). */
+  REVIEW_FILE: z.string().min(1).default("private/review.md"),
 });
 
 export type DbConfig = z.infer<typeof dbSchema>;
