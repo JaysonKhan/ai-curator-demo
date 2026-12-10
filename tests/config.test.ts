@@ -5,6 +5,7 @@ const valid = {
   DATABASE_URL: "postgres://ai_curator@127.0.0.1:5432/ai_curator_dev",
   BOT_TOKEN: "123456:secret-token-value",
   ADMIN_TG_ID: "42",
+  ANTHROPIC_API_KEY: "sk-test-key-value",
 };
 
 describe("loadConfig", () => {
@@ -13,10 +14,18 @@ describe("loadConfig", () => {
     expect(config.ADMIN_TG_ID).toBe(42);
     expect(config.BOT_TOKEN).toBe(valid.BOT_TOKEN);
     expect(config.LOG_LEVEL).toBe("info");
+    expect(config.DAILY_BUDGET_USD).toBe(2);
+  });
+
+  it("takes the daily LLM budget from the env", () => {
+    expect(loadConfig({ ...valid, DAILY_BUDGET_USD: "0.5" }).DAILY_BUDGET_USD).toBe(0.5);
+    expect(() => loadConfig({ ...valid, DAILY_BUDGET_USD: "0" })).toThrow(/DAILY_BUDGET_USD/);
   });
 
   it("names every missing key in one error", () => {
-    expect(() => loadConfig({ DATABASE_URL: valid.DATABASE_URL })).toThrow(/BOT_TOKEN[\s\S]*ADMIN_TG_ID/);
+    expect(() => loadConfig({ DATABASE_URL: valid.DATABASE_URL })).toThrow(
+      /BOT_TOKEN[\s\S]*ADMIN_TG_ID[\s\S]*ANTHROPIC_API_KEY/,
+    );
   });
 
   it("treats an empty value from .env.example as missing", () => {
@@ -32,6 +41,7 @@ describe("loadConfig", () => {
     }
     expect(message).toMatch(/ADMIN_TG_ID/);
     expect(message).not.toContain(valid.BOT_TOKEN);
+    expect(message).not.toContain(valid.ANTHROPIC_API_KEY);
     expect(message).not.toContain("not-a-number");
   });
 });

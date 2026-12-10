@@ -84,13 +84,16 @@ async function attemptGrade(llm: Llm, rubric: Rubric, system: string, prompt: st
 
 /** The model's opinion on the answer; the verdict itself is `decide()`'s. */
 export async function grade(llm: Llm, lesson: GradableLesson, answer: string): Promise<GradeOutcome> {
-  if (isTooShort(answer)) return { kind: "too_short" };
+  // A short answer is not graded, but the model still reads it for the `sensitive` flag. Its reply then need not
+  // cover the criteria, and with no usable reply the answer simply stays too short.
+  const short = isTooShort(answer);
   const { system, prompt } = buildGradePrompt(lesson, answer);
   let failure = "";
   for (let attempt = 0; attempt < GRADE_ATTEMPTS; attempt++) {
-    const result = await attemptGrade(llm, lesson.rubric, system, prompt);
-    if (typeof result !== "string") return { kind: "graded", grade: result };
+    const result = await attemptGrade(llm, short ? [] : lesson.rubric, system, prompt);
+    if (typeof result !== "string")
+      return short ? { kind: "too_short", grade: result } : { kind: "graded", grade: result };
     failure = result;
   }
-  return { kind: "ai_error", detail: failure };
+  return short ? { kind: "too_short", grade: null } : { kind: "ai_error", detail: failure };
 }

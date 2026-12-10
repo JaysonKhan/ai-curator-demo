@@ -13,10 +13,13 @@
     "check": "npm run typecheck && npm run lint && npm test",
     "migrate": "node --env-file-if-exists=.env src/db/migrate.ts",
     "seed": "node --env-file-if-exists=.env src/db/seed.ts",
-    "eval": "node --env-file-if-exists=.env evals/run.ts"
+    "eval": "node --env-file-if-exists=.env evals/run.ts",
+    "dev": "node --env-file-if-exists=.env src/main.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
+    "grammy": "^1.48.0",
+    "pino": "^10.4.0",
     "postgres": "^4.3.0",
     "zod": "^4.6.7"
   },

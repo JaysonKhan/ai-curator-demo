@@ -16,6 +16,7 @@ export const caseSchema = z.object({
     "injection",
     "claims_done",
     "sensitive",
+    "short_sensitive",
   ]),
   answer: z.string(),
   expected: z.enum(["accepted", "revise", "escalated"]),

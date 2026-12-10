@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { getLesson, listLessonsWithProgress, upsertStudent } from "../../src/db/queries.ts";
+import { getLesson, listLessonsWithProgress, setCurrentLesson, upsertStudent } from "../../src/db/queries.ts";
 import { seedLessons } from "../../src/db/seed.ts";
 import { freshSchema, testDb, truncateAll } from "../helpers/db.ts";
 
@@ -39,6 +39,23 @@ describe("upsertStudent", () => {
     expect(again.id).toBe(first.id);
     expect(again.name).toBe("Анна К.");
     expect(again.last_active_at.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("tells a first contact from a later one", async () => {
+    expect((await upsertStudent(sql, { tgId: 9, name: "А" })).created).toBe(true);
+    expect((await upsertStudent(sql, { tgId: 9, name: "А" })).created).toBe(false);
+  });
+});
+
+describe("setCurrentLesson", () => {
+  it("remembers the lesson whose assignment the student opened, and forgets it", async () => {
+    const student = await upsertStudent(sql, { tgId: 1, name: "А" });
+    expect(student.current_lesson_id).toBeNull();
+    const id = await lessonId(2);
+    await setCurrentLesson(sql, student.id, id);
+    expect((await upsertStudent(sql, { tgId: 1, name: "А" })).current_lesson_id).toBe(id);
+    await setCurrentLesson(sql, student.id, null);
+    expect((await upsertStudent(sql, { tgId: 1, name: "А" })).current_lesson_id).toBeNull();
   });
 });
 

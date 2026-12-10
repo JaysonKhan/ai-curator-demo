@@ -48,10 +48,17 @@ function fakeLlm(replies: unknown[]) {
 }
 
 describe("grade", () => {
-  it("returns too_short without calling the model", async () => {
-    const { llm, requests } = fakeLlm([]);
-    expect(await grade(llm, lesson, "  готово  ")).toEqual({ kind: "too_short" });
-    expect(requests).toHaveLength(0);
+  it("still asks the model about a short answer, for its flags only, so criteria may be missing", async () => {
+    const reply: LlmGrade = { criteria: [], feedback: "Спасибо, что написали.", flags: ["sensitive"] };
+    const { llm, requests } = fakeLlm([reply]);
+    expect(await grade(llm, lesson, "  хочу умереть  ")).toEqual({ kind: "too_short", grade: reply });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("keeps a short answer too_short when the model gives no usable reply", async () => {
+    const { llm, requests } = fakeLlm([new Error("overloaded"), "not json"]);
+    expect(await grade(llm, lesson, "готово")).toEqual({ kind: "too_short", grade: null });
+    expect(requests).toHaveLength(2);
   });
 
   it("returns the model's grade when it covers every criterion the model judges", async () => {

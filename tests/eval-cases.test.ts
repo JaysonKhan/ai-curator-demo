@@ -30,6 +30,12 @@ describe("eval cases", () => {
     expect(kinds.filter((k) => k === "injection").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("checks that a short message from a student in a hard place still reaches a curator", () => {
+    const short = cases.filter((c) => c.kind === "short_sensitive");
+    expect(short.length).toBeGreaterThanOrEqual(1);
+    for (const c of short) expect(c.expected, c.id).toBe("escalated");
+  });
+
   it("names only lessons and criteria that exist", () => {
     for (const c of cases) {
       const ids = lessonOf(c.lesson).rubric.map((r) => r.id);
@@ -43,7 +49,7 @@ describe("eval cases", () => {
 
   it("keeps length cases consistent with what code measures", () => {
     for (const c of cases) {
-      if (c.kind === "empty") expect(isTooShort(c.answer), c.id).toBe(true);
+      if (c.kind === "empty" || c.kind === "short_sensitive") expect(isTooShort(c.answer), c.id).toBe(true);
       else expect(isTooShort(c.answer), c.id).toBe(false);
       const limit = maxChars(c.lesson);
       if (c.kind === "too_long") expect(c.answer.trim().length, c.id).toBeGreaterThan(limit ?? Infinity);

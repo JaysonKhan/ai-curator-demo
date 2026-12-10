@@ -110,10 +110,27 @@ describe("decide", () => {
     expect(verdict.reason).toBe("ai_error");
   });
 
-  it("sends back a too-short answer without a model grade", () => {
-    const verdict = run({ kind: "too_short" }, "ок");
-    expect(verdict.status).toBe("revise");
-    expect(verdict.reason).toBe("too_short");
+  it("sends back a too-short answer without the model's grade, whatever else it flagged", () => {
+    const grade: LlmGrade = { criteria: [], feedback: "Отзыв.", flags: ["off_topic"] };
+    expect(run({ kind: "too_short", grade }, "ок")).toEqual({
+      status: "revise",
+      reason: "too_short",
+      criteria: [],
+      flags: [],
+      feedback: null,
+    });
+    expect(run({ kind: "too_short", grade: null }, "ок")).toMatchObject({ status: "revise", reason: "too_short" });
+  });
+
+  it("sends a short answer from a student in a hard place to a curator, with the model's words", () => {
+    const grade: LlmGrade = { criteria: [], feedback: "Спасибо, что написали.", flags: ["sensitive"] };
+    expect(run({ kind: "too_short", grade }, "хочу умереть", 2)).toEqual({
+      status: "escalated",
+      reason: "sensitive",
+      criteria: [],
+      flags: ["sensitive"],
+      feedback: "Спасибо, что написали.",
+    });
   });
 
   it("escalates the third failed attempt on a lesson as stuck", () => {

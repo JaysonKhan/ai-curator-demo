@@ -14,6 +14,10 @@ const appSchema = dbSchema.extend({
   BOT_TOKEN: required,
   /** Owner's Telegram id: gets "new user", error and budget alerts. */
   ADMIN_TG_ID: z.coerce.number().int().positive(),
+  /** Read by the Anthropic SDK itself; required here so a missing key stops the bot at start, not at a student. */
+  ANTHROPIC_API_KEY: required,
+  /** The bot is public: past this spend per day (Tashkent) it stops calling the model and alerts the owner. */
+  DAILY_BUDGET_USD: z.coerce.number().positive().default(2),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
 

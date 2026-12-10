@@ -19,3 +19,13 @@ export function withRecording(llm: Llm, sql: Sql): Llm {
     },
   };
 }
+
+/** Model spend since midnight, Tashkent time: the daily budget is counted against this. */
+export async function spentTodayUsd(sql: Sql): Promise<number> {
+  const [row] = await sql<{ spent: number }[]>`
+    select coalesce(sum(cost_usd), 0)::float8 as spent
+    from llm_calls
+    where created_at >= date_trunc('day', now() at time zone 'Asia/Tashkent') at time zone 'Asia/Tashkent'
+  `;
+  return row?.spent ?? 0;
+}

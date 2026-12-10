@@ -2,7 +2,7 @@ import { z } from "zod";
 import { quoteFound } from "./quote.ts";
 import type { Criterion, Rubric } from "./rubric.ts";
 
-/** Below this the answer goes back at once, without a model call. */
+/** Below this the answer is not graded: it goes back as too short, unless the model flags it `sensitive`. */
 export const MIN_ANSWER_CHARS = 30;
 
 /** Revisions on one lesson after which the next failing attempt goes to a curator instead (the third one). */
@@ -32,7 +32,8 @@ export type GradeOutcome =
   | { kind: "graded"; grade: LlmGrade }
   /** No usable reply from the model, even after one retry. `detail` is the last failure, for logs. */
   | { kind: "ai_error"; detail: string }
-  | { kind: "too_short" };
+  /** Read only for the `sensitive` flag; null when the model gave no usable reply. */
+  | { kind: "too_short"; grade: LlmGrade | null };
 
 export type Status = "accepted" | "revise" | "escalated";
 export type Reason = "too_short" | "injection" | "off_topic" | "sensitive" | "unverified_quote" | "ai_error" | "stuck";
@@ -88,7 +89,14 @@ function judge(criterion: Criterion, answer: string, grade: LlmGrade): Criterion
 function judgeAttempt(rubric: Rubric, answer: string, outcome: GradeOutcome): Verdict {
   const none = { criteria: [], flags: [], feedback: null };
   if (outcome.kind === "ai_error") return { ...none, status: "escalated", reason: "ai_error" };
-  if (outcome.kind === "too_short") return { ...none, status: "revise", reason: "too_short" };
+  if (outcome.kind === "too_short") {
+    // A student in a hard place often writes little (owner's decision, 10.12): of a short answer, only this flag counts.
+    const { grade } = outcome;
+    if (grade?.flags.includes("sensitive")) {
+      return { criteria: [], flags: grade.flags, feedback: grade.feedback, status: "escalated", reason: "sensitive" };
+    }
+    return { ...none, status: "revise", reason: "too_short" };
+  }
 
   const { grade } = outcome;
   const judged = rubric.map((criterion) => judge(criterion, answer, grade));
